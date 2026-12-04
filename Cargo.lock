@@ -3170,6 +3170,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rvp-netsource"
+version = "1.0.0-rc9.1"
+dependencies = [
+ "rvp-host",
+ "ureq",
+]
+
+[[package]]
 name = "rvp-par"
 version = "1.0.0-rc9.1"
 dependencies = [

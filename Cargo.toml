@@ -27,6 +27,7 @@ members = [
     "crates/bucket-v0-mock",
     "crates/rvp-wave-bucket",
     "crates/rvp-update",
+    "crates/rvp-netsource",
     "crates/rvp-host-desktop",
     "crates/rvp-wasm-smoke",
     "xtask",

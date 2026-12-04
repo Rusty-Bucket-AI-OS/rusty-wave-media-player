@@ -1,0 +1,17 @@
+[package]
+name = "rvp-netsource"
+description = "Rusty Wave: a seekable HTTP(S) media source with range reads, read-ahead and reconnect (std, desktop hosts)"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rvp-host.workspace = true
+# HTTP and HTTPS (rustls, pure Rust TLS), MIT OR Apache-2.0; the same crate rvp-update already uses.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
