@@ -26,6 +26,7 @@ rvp-codec-hevc.workspace = true
 rvp-platform-video.workspace = true
 rvp-codec-vp9.workspace = true
 rvp-update = { path = "../rvp-update" }
+rvp-netsource = { path = "../rvp-netsource" }
 winit = "0.30"
 softbuffer = "0.4"
 cpal = "0.18"

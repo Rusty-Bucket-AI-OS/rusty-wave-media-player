@@ -3089,6 +3089,7 @@ dependencies = [
  "rvp-core",
  "rvp-host",
  "rvp-library",
+ "rvp-netsource",
  "rvp-par",
  "rvp-platform-video",
  "rvp-ui",

@@ -2,7 +2,7 @@
 //! the system media controls, wired together.
 use crate::audio::DesktopAudio;
 use crate::media::DesktopNowPlaying;
-use crate::source::FileSource;
+use crate::source::MediaSource;
 use crate::storage::FileStorage;
 use rvp_core::Timestamp;
 use rvp_host::{
@@ -339,7 +339,7 @@ impl DesktopHost {
 }
 
 impl Host for DesktopHost {
-    type Source = FileSource;
+    type Source = MediaSource;
     type Audio = DesktopAudio;
     type Video = FrameSink;
     type Store = FileStorage;
@@ -362,9 +362,9 @@ impl Host for DesktopHost {
     fn storage(&mut self) -> &mut FileStorage {
         &mut self.storage
     }
-    async fn open(&mut self, req: OpenRequest) -> Result<FileSource, HostError> {
+    async fn open(&mut self, req: OpenRequest) -> Result<MediaSource, HostError> {
         match req {
-            OpenRequest::Id(path) => FileSource::open(&path),
+            OpenRequest::Id(path) => MediaSource::open(&path),
             OpenRequest::Pick => Err(HostError("the window shows the file dialog itself".into())),
         }
     }
