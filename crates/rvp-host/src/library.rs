@@ -75,6 +75,12 @@ pub trait Library {
     fn add_path(&mut self, _path: &str) -> bool {
         false
     }
+    /// How to open the file at `path` (relative, `/` separated) under root `root` right now, without walking the folder again: hosts whose
+    /// file ids follow from the folder and the path (the desktop: absolute paths) answer while the folder is there, so a saved library plays
+    /// right after a start instead of only once the folder has been listed again. The default (`None`) waits for the listing.
+    fn source_of(&self, _root: &str, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A [`Library`] over lists the test pushes in.
@@ -90,6 +96,8 @@ pub struct ScriptedLibrary {
     pub added: Vec<String>,
     /// What `standard_folders_note` returns.
     pub note: Option<String>,
+    /// `source_of` answers `<root>/<path>` for the connected roots (a host with path ids); `false` answers nothing.
+    pub path_ids: bool,
 }
 
 impl Library for ScriptedLibrary {
@@ -112,5 +120,9 @@ impl Library for ScriptedLibrary {
 
     fn standard_folders_note(&self) -> Option<String> {
         self.note.clone()
+    }
+
+    fn source_of(&self, root: &str, path: &str) -> Option<String> {
+        (self.path_ids && self.connected.iter().any(|c| c == root)).then(|| alloc::format!("{root}/{path}"))
     }
 }

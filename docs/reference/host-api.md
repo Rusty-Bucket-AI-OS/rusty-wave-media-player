@@ -208,6 +208,7 @@ trait Library {
     // ...take_listing, connected_roots...
     fn standard_folders(&mut self) -> Vec<StandardFolder> { Vec::new() }   // the system's Music and Videos folders that exist
     fn add_path(&mut self, path: &str) -> bool { false }                    // walk a folder without asking; the listing arrives by take_listing
+    fn source_of(&self, root: &str, path: &str) -> Option<String> { None }  // how to open a saved file now, before its folder is listed again
 }
 struct StandardFolder { kind: StandardKind /* Music | Videos */, name: String, path: String }
 
@@ -262,6 +263,9 @@ An output can be busy (another program holds the device exclusively: `EBUSY`, `A
 way. `rvp_host::classify` tells them apart from the system's text and errno; `AudioIssue::message` names the device where the host knows it ("Another app is using DDJ-REV1 exclusively. Close it or
 choose another output. Rusty Wave will resume when it's free." / "DDJ-REV1 was unplugged or the sound server restarted. Rusty Wave will resume when it's back." / the reason for anything else). The
 application shows the note, puts it up again every few seconds while the output stays away, and says "Audio back on <device>" when it returns.
+
+A stream error alone is not a failure: `cpal`'s backends report errors the stream survives (a transient `EAGAIN`, an interrupted call, a suspend that resumes), so the desktop sink only marks the
+stream suspect and fails it when its device callbacks stop for 1.5 s after the error (`audio_watch::StreamWatch`); while the callbacks keep coming the note is never posted.
 
 The host keeps what is queued and the position: the desktop sink stops draining its ring on failure (the audio clock, and so the position, stand still), then tries to open the **system default**
 output again in the same format, after 1 s, 1.5 s, 2 s, 3 s, 4 s and then every 5 s (`retry_delay_us`), and starts draining again when it works; pressing Play retries at once. It never switches to
@@ -352,6 +356,7 @@ are what the Rusty Bucket and desktop hosts' smoke output reports where they rep
 - 2026-10-06: optional `AppServices` capability (update checks, app-menu entry); `settings/app` key.
 - 2026-10-06: M12 against the Bucket Simulator: answers to the open questions recorded; the pause fix (`Session` pauses the audio sink with the clock) is verified there.
 - 2026-10-09: `AudioSink::issue`, `maintain`, `take_recovered` (default methods) and `rvp_host::AudioIssue`: busy, gone and other output failures are told apart, named, retried with a backoff and reported when the sound is back.
+- 2026-12-03: `Library::source_of` (default method): the desktop answers a saved file's path, so the saved library plays right after a start; the desktop sink fails a stream only when its callbacks stop after an error.
 - 2026-10-08 (rc10): `Host::can_quit` and `Effect::Quit` (Ctrl+Q); `AppModel.quit`; the Help page (`H`, `?`) is the UI's own and needs nothing from a host; favorites moved from `H` to `Ctrl+F`; the snapshot has `help` and `app.quit`.
 - 2026-10-06 (Phase A2): `Host::opens_links`, `Effect::OpenUrl`, `Effect::PickCover`, the optional `FileWriter` capability and `Host::file_writer`; the `library/favorites` key; app settings load without `AppServices`.
 - 2026-10-06: the stable `window.rvp.snapshot()` subset (`version`, `ready`, `state`, `position_us`, `duration_us`, `item`, `error`) is documented; `version` and `item` are new snapshot fields.

@@ -205,6 +205,16 @@ impl Library for DesktopLibrary {
         self.folders_note.clone()
     }
 
+    fn source_of(&self, root: &str, path: &str) -> Option<String> {
+        let dir = self.roots.get(root).cloned().or_else(|| crate::walk::root_path(root))?;
+        if !dir.is_dir() {
+            return None;
+        }
+        // The same id the walk gives the file (its full path), so a later listing finds nothing to change.
+        let full = path.split('/').filter(|s| !s.is_empty()).fold(dir, |p, s| p.join(s));
+        Some(full.to_string_lossy().into_owned())
+    }
+
     fn add_path(&mut self, path: &str) -> bool {
         let dir = PathBuf::from(path);
         if !dir.is_dir() {

@@ -194,6 +194,10 @@ impl App {
         if let Some(bytes) = rvp_core::task::block_on(host.storage().load(rvp_library::HISTORY_KEY)) {
             let _ = self.lib.lib.load_history(&bytes);
         }
+        // Saved files are playable at once where the host can say how to open them (the desktop), not only after their folder is listed again.
+        if let Some(l) = host.library() {
+            self.lib.lib.fill_sources(&|root, path| l.source_of(root, path));
+        }
     }
 
     /// Thumbnails the tracks use that are still on disk, a few per tick.

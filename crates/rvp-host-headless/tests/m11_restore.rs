@@ -334,3 +334,34 @@ fn a_broken_saved_item_does_not_stop_the_command_line_song() {
     assert_eq!(r2.current_name(), "long-3.flac");
     assert_eq!(r2.app.model().state, MediaState::Playing);
 }
+
+#[test]
+fn a_saved_library_plays_right_after_a_restart_on_a_host_with_path_ids() {
+    if skip() {
+        return;
+    }
+    // Regression: on the desktop the library showed every saved track after a start, but playing one said the files were not reachable
+    // until the folder was scanned again (a track's way to be opened was only learnt from a new listing of its folder).
+    let dir = music();
+    let root_id = dir.to_string_lossy().into_owned();
+    let mut r = Rig::new();
+    r.host.library.as_mut().unwrap().listings.push_back(walk_listing(&root_id, "music", &dir));
+    r.run(6000);
+    assert!(r.app.library().albums().iter().any(|a| a.title == "Daybreak"));
+    r.app.save_state(&mut r.host);
+
+    // The restart lists nothing: the folder is there, but not walked yet.
+    let mut r2 = Rig::restart(r, true);
+    {
+        let l = r2.host.library.as_mut().unwrap();
+        l.connected = vec![root_id.clone()];
+        l.path_ids = true;
+    }
+    r2.run(300);
+    let album = r2.app.library().albums().iter().find(|a| a.title == "Daybreak").unwrap().clone();
+    r2.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r2.run(1500);
+    assert_ne!(r2.app.ui().toast_text(), Some("Those files aren't reachable right now. Scan their folder again."));
+    assert_eq!(r2.app.playlist().len(), 10, "the whole album is queued");
+    assert_eq!(r2.app.model().state, MediaState::Playing);
+}

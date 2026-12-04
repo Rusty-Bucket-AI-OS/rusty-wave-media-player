@@ -481,6 +481,38 @@ impl Library {
         }
     }
 
+    /// Give tracks and videos that cannot be opened yet (just loaded from the saved index) the host's id from `source_of(root id, path)`, and
+    /// mark their roots connected; the next listing of a root confirms or replaces them. Returns how many were filled. Not saved: `src` is
+    /// per session.
+    pub fn fill_sources(&mut self, source_of: &dyn Fn(&str, &str) -> Option<String>) -> usize {
+        let mut filled = 0;
+        let mut connected = alloc::vec![false; self.roots.len()];
+        for t in &mut self.tracks {
+            let Some(root) = self.roots.get(t.root as usize) else { continue };
+            if t.src.is_empty() {
+                if let Some(s) = source_of(&root.id, &t.path) {
+                    t.src = s;
+                    filled += 1;
+                    connected[t.root as usize] = true;
+                }
+            }
+        }
+        for v in &mut self.videos {
+            let Some(root) = self.roots.get(v.root as usize) else { continue };
+            if v.src.is_empty() {
+                if let Some(s) = source_of(&root.id, &v.path) {
+                    v.src = s;
+                    filled += 1;
+                    connected[v.root as usize] = true;
+                }
+            }
+        }
+        for (r, c) in self.roots.iter_mut().zip(connected) {
+            r.connected |= c;
+        }
+        filled
+    }
+
     /// Ids of pictures that were dropped since the last call (their saved copies can go).
     pub fn take_dropped_art(&mut self) -> Vec<ArtId> {
         self.thumbs.take_dropped()
