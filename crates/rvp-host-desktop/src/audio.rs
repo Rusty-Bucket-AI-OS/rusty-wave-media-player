@@ -6,6 +6,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rvp_core::{AudioParams, Timestamp};
+use crate::audio_watch::{StreamWatch, Verdict};
 use rvp_host::{AudioIssue, AudioSink, HostError, retry_delay_us};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,6 +72,8 @@ struct Shared {
     failed: AtomicBool,
     /// What the system said when it did.
     fail_reason: Mutex<String>,
+    /// Device callbacks so far (paused or not): the stream's heartbeat, which decides whether a reported error stopped it.
+    callbacks: AtomicU64,
 }
 
 /// Where the sound goes.
@@ -103,6 +106,8 @@ pub struct DesktopAudio {
     last_device: String,
     /// What the open stream was asked for: asking again for the same keeps the stream (rebuilding it leaves a gap in the sound).
     last_want: Option<AudioParams>,
+    /// A reported stream error waiting for the heartbeat's verdict.
+    watch: StreamWatch,
 }
 
 /// The ring's lock, whatever happened to the thread that held it last: the ring is plain numbers, so what a panic left is still usable, and
@@ -141,6 +146,7 @@ impl DesktopAudio {
                 played_frames: AtomicU64::new(0),
                 failed: AtomicBool::new(false),
                 fail_reason: Mutex::new(String::new()),
+                callbacks: AtomicU64::new(0),
             }),
             out: Output::Closed,
             params: None,
@@ -151,6 +157,7 @@ impl DesktopAudio {
             recovered: None,
             last_device: String::new(),
             last_want: None,
+            watch: StreamWatch::default(),
         }
     }
 
@@ -245,6 +252,7 @@ impl DesktopAudio {
             .build_output_stream(
                 config,
                 move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
+                    shared.callbacks.fetch_add(1, Ordering::Relaxed);
                     let ts = info.timestamp();
                     if let Some(d) = ts.playback.checked_duration_since(ts.callback) {
                         let us = d.as_micros() as i64;
@@ -319,6 +327,7 @@ impl AudioSink for DesktopAudio {
             return Ok(p);
         }
         self.out = Output::Closed;
+        self.watch.reset();
         self.last_want = Some(want);
         let got =
             if self.force_silent { Err("audio is off".to_string()) } else { self.try_device(want, false) };
@@ -411,8 +420,24 @@ impl AudioSink for DesktopAudio {
     }
 
     fn maintain(&mut self) {
-        // A stream that failed while playing: keep what is queued, drop the stream, and wait for the device.
-        if self.shared.failed.load(Ordering::Relaxed) {
+        // A reported error only makes the stream suspect: backends report errors the stream survives. Only a stream whose callbacks stopped
+        // has failed: then keep what is queued, drop the stream, and wait for the device.
+        let callbacks = self.shared.callbacks.load(Ordering::Relaxed);
+        if self.shared.failed.swap(false, Ordering::Relaxed) && matches!(self.out, Output::Device { .. }) {
+            if !self.watch.suspect() {
+                eprintln!(
+                    "rusty-wave: debug: the audio stream reported an error ({}); watching it",
+                    lock_text(&self.shared.fail_reason)
+                );
+            }
+            self.watch.error(Instant::now(), callbacks);
+        }
+        let verdict = if matches!(self.out, Output::Device { .. }) {
+            self.watch.check(Instant::now(), callbacks)
+        } else {
+            Verdict::Healthy
+        };
+        if verdict == Verdict::Stalled {
             if let Output::Device { name, .. } = &self.out {
                 let name = name.clone();
                 let reason = lock_text(&self.shared.fail_reason).clone();
@@ -438,6 +463,7 @@ impl AudioSink for DesktopAudio {
         match self.try_device(want, true) {
             Ok(p) if p == want => {
                 self.shared.failed.store(false, Ordering::Relaxed);
+                self.watch.reset();
                 self.recovered = Some(self.last_device.clone());
             }
             other => {

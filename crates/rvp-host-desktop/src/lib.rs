@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 pub mod audio;
+pub mod audio_watch;
 pub mod cli;
 pub mod codecs;
 pub mod dialogs;
