@@ -5,7 +5,7 @@
 //! plain or toggled pick) to the clicked one, Ctrl+A picks everything, Esc clears. On touch, a long press turns on selection mode,
 //! in which a tap toggles.
 use super::rows::{Ent, EntKind};
-use super::{Detail, View};
+use super::{Detail, Enqueue, LibAction, Scope, View};
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
@@ -172,6 +172,34 @@ pub fn removable(view: View, detail: Option<Detail>) -> bool {
     matches!(view, View::Queue | View::History | View::Favorites | View::Playlists) || matches!(detail, Some(Detail::Playlist(_)))
 }
 
+/// The library actions that carry out a queue or playlist action on the picked items, given each one's [`Scope`] in list order.
+/// Play replaces the queue with the first and appends the rest; Play next inserts them in reverse so they play in list order;
+/// Add to playlist needs an existing playlist (`None` gives nothing: a new playlist goes through the name prompt first). Remove and
+/// Clear are not queue actions and give nothing here.
+pub fn queue_actions(act: SelAction, scopes: &[Scope], playlist: Option<u32>) -> Vec<LibAction> {
+    match act {
+        SelAction::Play => scopes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| LibAction::Play(*s, if i == 0 { Enqueue::Now } else { Enqueue::Append }))
+            .collect(),
+        SelAction::PlayNext => scopes.iter().rev().map(|s| LibAction::Play(*s, Enqueue::Next)).collect(),
+        SelAction::AddToQueue => scopes.iter().map(|s| LibAction::Play(*s, Enqueue::Append)).collect(),
+        SelAction::AddToPlaylist => match playlist {
+            Some(pl) => scopes.iter().map(|s| LibAction::AddToPlaylist(pl, *s)).collect(),
+            None => Vec::new(),
+        },
+        SelAction::Remove | SelAction::Clear => Vec::new(),
+    }
+}
+
+/// Removing picked entries of a saved playlist: highest index first, so each removal leaves the indices still to go valid.
+pub fn remove_pl_entries(entries: &[(u32, usize)]) -> Vec<LibAction> {
+    let mut v: Vec<(u32, usize)> = entries.to_vec();
+    v.sort_unstable_by_key(|e| core::cmp::Reverse(e.1));
+    v.into_iter().map(|(pl, idx)| LibAction::RemoveFromPlaylist(pl, idx as u32)).collect()
+}
+
 /// The selection bar's count label.
 pub fn count_label(n: usize) -> alloc::string::String {
     if n == 1 { alloc::string::String::from("1 selected") } else { alloc::format!("{n} selected") }
@@ -283,6 +311,48 @@ mod tests {
         // Indices past the list (a stale selection) are ignored.
         s.toggle(9);
         assert_eq!(s.targets(&ents).tracks, [11, 12]);
+    }
+
+    #[test]
+    fn queue_actions_keep_list_order() {
+        let s = [Scope::Track(1), Scope::Album(2), Scope::Video(3)];
+        assert_eq!(
+            queue_actions(SelAction::Play, &s, None),
+            [
+                LibAction::Play(Scope::Track(1), Enqueue::Now),
+                LibAction::Play(Scope::Album(2), Enqueue::Append),
+                LibAction::Play(Scope::Video(3), Enqueue::Append),
+            ]
+        );
+        // Each "next" goes right after what plays, so the last goes in first.
+        assert_eq!(
+            queue_actions(SelAction::PlayNext, &s, None),
+            [
+                LibAction::Play(Scope::Video(3), Enqueue::Next),
+                LibAction::Play(Scope::Album(2), Enqueue::Next),
+                LibAction::Play(Scope::Track(1), Enqueue::Next),
+            ]
+        );
+        assert_eq!(queue_actions(SelAction::AddToQueue, &s, None).len(), 3);
+        assert_eq!(
+            queue_actions(SelAction::AddToPlaylist, &s[..2], Some(9)),
+            [LibAction::AddToPlaylist(9, Scope::Track(1)), LibAction::AddToPlaylist(9, Scope::Album(2))]
+        );
+        assert!(queue_actions(SelAction::AddToPlaylist, &s, None).is_empty());
+        assert!(queue_actions(SelAction::Remove, &s, None).is_empty());
+        assert!(queue_actions(SelAction::Play, &[], None).is_empty());
+    }
+
+    #[test]
+    fn playlist_entries_are_removed_from_the_end() {
+        assert_eq!(
+            remove_pl_entries(&[(4, 1), (4, 7), (4, 3)]),
+            [
+                LibAction::RemoveFromPlaylist(4, 7),
+                LibAction::RemoveFromPlaylist(4, 3),
+                LibAction::RemoveFromPlaylist(4, 1),
+            ]
+        );
     }
 
     #[test]
