@@ -60,8 +60,9 @@ pub(crate) fn long_duration(us: i64) -> String {
 
 /// "24 songs · 1 h 32 min" for the top of a queue or a playlist: the count and the sum of the lengths that are known, with a "+" when
 /// some are not (and only the count when none is).
-pub(crate) fn count_and_time(n: usize, known_us: i64, unknown: usize) -> String {
-    let count = plural(n, "song", "songs");
+pub(crate) fn count_and_time(n: usize, known_us: i64, unknown: usize, videos: bool) -> String {
+    // With videos among them they are "items".
+    let count = if videos { plural(n, "item", "items") } else { plural(n, "song", "songs") };
     if n == 0 || (known_us <= 0 && unknown > 0) {
         return count;
     }
@@ -679,7 +680,8 @@ impl Ui {
                 }),
                 Detail::Playlist(id) => lib.playlist(id).map_or(("Playlist".into(), String::new()), |p| {
                     let (known, unknown) = lib.playlist_duration(p);
-                    (p.name.clone(), count_and_time(p.entries.len(), known, unknown))
+                    let videos = p.entries.iter().any(|e| e.track.is_some_and(|t| lib.video(t).is_some()));
+                    (p.name.clone(), count_and_time(p.entries.len(), known, unknown, videos))
                 }),
             };
         }
@@ -730,7 +732,13 @@ impl Ui {
                     if model.playlist.is_empty() {
                         "Nothing queued".into()
                     } else {
-                        count_and_time(model.playlist.len(), total, unknown)
+                        {
+                            let videos = model
+                                .playlist
+                                .iter()
+                                .any(|e| e.track.is_some_and(|t| lib.video(t).is_some()));
+                            count_and_time(model.playlist.len(), total, unknown, videos)
+                        }
                     },
                 )
             }
@@ -1527,6 +1535,33 @@ impl Ui {
                                 show_artist: true,
                                 show_album: true,
                                 heart: Some(lib.is_favorite(tr.id)),
+                                note: None,
+                            },
+                            (hover_row, play_hot, selected, kb, ei),
+                        );
+                    }
+                    None if e.track.and_then(|t| lib.video(t)).is_some() => {
+                        let Some(v) = e.track.and_then(|t| lib.video(t)) else { return false };
+                        animated |= self.track_row(
+                            fb,
+                            r,
+                            g,
+                            ctx,
+                            TrackRow {
+                                num: alloc::format!("{}", idx + 1),
+                                art: 0,
+                                seed: v.id,
+                                title: v.display_title(),
+                                artist: "Video",
+                                album: &v.path,
+                                dur: v.duration_us,
+                                playing: model.now_track == Some(v.id),
+                                active: playing_state,
+                                missing: false,
+                                thumbs: true,
+                                show_artist: true,
+                                show_album: true,
+                                heart: Some(lib.is_favorite(v.id)),
                                 note: None,
                             },
                             (hover_row, play_hot, selected, kb, ei),

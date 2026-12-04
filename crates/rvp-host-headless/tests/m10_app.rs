@@ -509,6 +509,75 @@ fn saving_the_queue_as_a_playlist_keeps_every_item_in_play_order() {
     assert!(pl.entries.iter().any(|e| e.track.is_none() && e.path.ends_with("av1_opus.webm")));
 }
 
+/// A queue of videos saved as a playlist: the playlist holds them (it used to be songs only and showed 0 tracks), still has them after a
+/// restart, and playing its first entry starts a video.
+#[test]
+fn a_queue_of_videos_is_saved_as_a_playlist_that_survives_a_restart_and_plays() {
+    if skip() {
+        return;
+    }
+    let dir = fixtures_dir().join("playlist-films");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["one.mp4", "two.mp4", "three.mp4"] {
+        std::fs::copy(fixtures_dir().join("h264_aac.mp4"), dir.join(name)).unwrap();
+    }
+    let list_films = |r: &mut Rig| {
+        r.host.library.as_mut().unwrap().listings.push_back(walk_listing("films", "films", &dir));
+        for _ in 0..4000 {
+            r.step();
+            let lib = r.app.library();
+            if lib.video_count() >= 3
+                && lib.all_videos().iter().all(|v| !v.src.is_empty())
+                && r.app.scan_status().is_none()
+            {
+                break;
+            }
+        }
+        r.run(200);
+        assert_eq!(r.app.library().video_count(), 3);
+    };
+    let mut r = Rig::new();
+    list_films(&mut r);
+    let ids: Vec<u32> = r.app.library().all_videos().iter().map(|v| v.id).collect();
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[0]), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[1]), Enqueue::Append)));
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[2]), Enqueue::Append)));
+    r.run(100);
+    assert_eq!(r.app.playlist().len(), 3);
+    let pl = save_queue_as(&mut r, "Films");
+    assert_eq!(
+        pl.entries.iter().map(|e| e.track).collect::<Vec<_>>(),
+        ids.iter().map(|i| Some(*i)).collect::<Vec<_>>()
+    );
+    assert_eq!(pl.missing(), 0);
+    // A playlist saved by the earlier build held such items by their full path: those find their videos too.
+    let v0 = r.app.library().video(ids[0]).unwrap().clone();
+    assert_eq!(r.app.library().resolve_path(&dir.join(&v0.path).to_string_lossy()), Some(ids[0]));
+    // A restart on the same storage.
+    let storage = std::mem::take(&mut r.host.storage.0);
+    let mut host = UiHost::new();
+    host.library = Some(ScriptedLibrary::default());
+    host.storage.0 = storage;
+    let mut r2 = Rig::with(host);
+    r2.run(300);
+    let pl2 = r2.app.library().playlists()[0].clone();
+    assert_eq!(pl2.name, "Films");
+    assert_eq!(pl2.entries.len(), 3);
+    assert_eq!(pl2.track_ids(), ids, "the three videos are found again");
+    let (known, unknown) = r2.app.library().playlist_duration(&pl2);
+    assert!(
+        known > 3 * 5_000_000 && unknown == 0,
+        "the top counts three items and their time: {known} {unknown}"
+    );
+    list_films(&mut r2);
+    r2.act(Action::Lib(LibAction::Play(Scope::Playlist(pl2.id), Enqueue::Now)));
+    r2.run(1500);
+    assert_eq!(r2.app.playlist().len(), 3);
+    assert_eq!(r2.app.model().state, MediaState::Playing);
+    assert!(r2.app.model().has_video, "entry 1 is a video and it plays");
+}
+
 #[test]
 fn audio_opened_from_outside_goes_to_the_library_face_and_video_to_the_player() {
     if skip() {

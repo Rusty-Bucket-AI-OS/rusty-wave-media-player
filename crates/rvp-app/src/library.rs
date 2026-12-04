@@ -760,10 +760,14 @@ impl App {
             .map(|i| {
                 let track = i
                     .track
-                    .filter(|t| lib.track(*t).is_some())
+                    .filter(|t| lib.track(*t).is_some() || lib.video(*t).is_some())
                     .or_else(|| {
                         (!i.source.is_empty())
-                            .then(|| lib.all_tracks().iter().find(|t| t.src == i.source).map(|t| t.id))
+                            .then(|| {
+                                lib.all_tracks().iter().find(|t| t.src == i.source).map(|t| t.id).or_else(
+                                    || lib.all_videos().iter().find(|v| v.src == i.source).map(|v| v.id),
+                                )
+                            })
                             .flatten()
                     })
                     .or_else(|| lib.resolve_path(&i.source))

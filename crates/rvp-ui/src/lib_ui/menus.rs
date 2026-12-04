@@ -163,25 +163,16 @@ fn ent_menu_base(
         EntKind::PlEntry { pl, idx } => {
             let track = lib.playlist(pl).and_then(|p| p.entries.get(idx)).and_then(|e| e.track);
             let present = track.is_some();
+            let one = match track {
+                Some(t) if lib.video(t).is_some() => Scope::Video(t),
+                Some(t) => Scope::Track(t),
+                None => Scope::PlaylistFrom(pl, idx as u32),
+            };
             let mut v = alloc::vec![
                 play("Play from here", "Enter", Scope::PlaylistFrom(pl, idx as u32), Enqueue::Now)
                     .enabled(present),
-                item(
-                    "Play next",
-                    Action::Lib(LibAction::Play(
-                        track.map_or(Scope::PlaylistFrom(pl, idx as u32), Scope::Track),
-                        Enqueue::Next
-                    ))
-                )
-                .enabled(present),
-                item(
-                    "Add to queue",
-                    Action::Lib(LibAction::Play(
-                        track.map_or(Scope::PlaylistFrom(pl, idx as u32), Scope::Track),
-                        Enqueue::Append
-                    ))
-                )
-                .enabled(present),
+                item("Play next", Action::Lib(LibAction::Play(one, Enqueue::Next))).enabled(present),
+                item("Add to queue", Action::Lib(LibAction::Play(one, Enqueue::Append))).enabled(present),
                 hinted(
                     "Remove from playlist",
                     "Delete",

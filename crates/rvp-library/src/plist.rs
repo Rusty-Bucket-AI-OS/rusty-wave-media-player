@@ -1,4 +1,4 @@
-//! Saved playlists: lists of library tracks (and entries that could not be matched to one), with M3U, M3U8 and PLS import and
+//! Saved playlists: lists of library tracks and videos (and entries that could not be matched to one), with M3U, M3U8 and PLS import and
 //! export. Entries that match nothing are kept and flagged as missing, never dropped.
 use crate::fold::fold;
 use crate::index::Library;
@@ -17,7 +17,7 @@ pub struct PlEntry {
     pub title: Option<String>,
     /// Length in whole seconds.
     pub seconds: Option<f64>,
-    /// The library track it resolved to, if any. `None` means missing.
+    /// The library item (a track or a video: one id space) it resolved to, if any. `None` means missing.
     pub track: Option<TrackId>,
 }
 
@@ -134,7 +134,10 @@ impl Library {
     pub fn playlist_duration(&self, p: &SavedPlaylist) -> (i64, usize) {
         let (mut known, mut unknown) = (0i64, 0usize);
         for e in &p.entries {
-            let lib = e.track.and_then(|t| self.track(t)).map(|t| t.duration_us).filter(|d| *d > 0);
+            let lib = e
+                .track
+                .and_then(|t| self.track(t).map(|t| t.duration_us).or(self.video(t).map(|v| v.duration_us)))
+                .filter(|d| *d > 0);
             match lib.or(e.seconds.filter(|s| *s > 0.0).map(|s| (s * 1_000_000.0) as i64)) {
                 Some(d) => known += d,
                 None => unknown += 1,
@@ -150,8 +153,16 @@ impl Library {
         }
     }
 
-    /// The entry for library track `id`.
+    /// The entry for library item `id`: a track or a video (they share one id space).
     pub fn entry_for(&self, id: TrackId) -> Option<PlEntry> {
+        if let Some(v) = self.video(id) {
+            return Some(PlEntry {
+                path: v.path.clone(),
+                title: Some(v.display_title().to_string()),
+                seconds: whole_seconds(v.duration_us),
+                track: Some(id),
+            });
+        }
         let t = self.track(id)?;
         Some(PlEntry {
             path: t.path.clone(),
@@ -202,17 +213,28 @@ impl Library {
     pub fn resolve_path(&self, path: &str) -> Option<TrackId> {
         let want = components(path);
         let name = want.last()?;
-        let cands = self.by_file.get(name)?;
         let mut best: Option<(usize, TrackId)> = None;
-        for &id in cands {
-            let Some(t) = self.track(id) else { continue };
-            let mut have = components(&t.path);
-            if let Some(r) = self.roots.get(t.root as usize) {
+        let mut consider = |id: TrackId, item_path: &str, root: u16| {
+            let mut have = components(item_path);
+            if let Some(r) = self.roots.get(root as usize) {
                 have.insert(0, fold(&r.name));
             }
             let score = want.iter().rev().zip(have.iter().rev()).take_while(|(a, b)| a == b).count();
             if score >= 1 && best.is_none_or(|(s, _)| score > s) {
                 best = Some((score, id));
+            }
+        };
+        for &id in self.by_file.get(name).map_or(&[][..], |c| &c[..]) {
+            if let Some(t) = self.track(id) {
+                consider(id, &t.path, t.root);
+            }
+        }
+        // A playlist may hold videos too (they share the tracks' id space).
+        let suffix = alloc::format!("/{name}");
+        for v in self.videos.iter().filter(|v| !v.unreadable) {
+            let folded = fold(&v.path.replace('\\', "/"));
+            if folded == *name || folded.ends_with(&suffix) {
+                consider(v.id, &v.path, v.root);
             }
         }
         best.map(|(_, id)| id)
@@ -224,7 +246,12 @@ impl Library {
         let mut changed = false;
         for p in &mut lists {
             for e in &mut p.entries {
-                if e.track.is_some_and(|t| self.track(t).is_none_or(|t| t.unreadable)) {
+                let gone = |t: TrackId| match (self.track(t), self.video(t)) {
+                    (Some(t), _) => t.unreadable,
+                    (None, Some(v)) => v.unreadable,
+                    (None, None) => true,
+                };
+                if e.track.is_some_and(gone) {
                     e.track = None;
                     changed = true;
                 }

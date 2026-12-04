@@ -284,6 +284,10 @@ impl Library {
         self.videos = videos;
         self.videos_dirty = false;
         self.rev += 1;
+        // Playlists are loaded before the videos: their video entries find their files now.
+        let dirty = self.playlists_dirty;
+        self.resolve_playlists();
+        self.playlists_dirty = dirty;
         Ok(())
     }
 }

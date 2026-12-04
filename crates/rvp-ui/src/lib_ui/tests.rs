@@ -2384,7 +2384,8 @@ fn the_rail_glides_with_motion_and_the_toggle_has_a_tooltip() {
 
 #[test]
 fn the_top_of_a_queue_or_playlist_says_how_many_songs_and_how_long() {
-    use super::draw::count_and_time as t;
+    let t = |n, us, unknown| super::draw::count_and_time(n, us, unknown, false);
+    assert_eq!(super::draw::count_and_time(3, 9 * 60_000_000, 0, true), "3 items \u{b7} 9 min");
     const MIN: i64 = 60_000_000;
     assert_eq!(t(24, 92 * MIN, 0), "24 songs \u{b7} 1 h 32 min");
     assert_eq!(t(1, 3 * MIN, 0), "1 song \u{b7} 3 min");

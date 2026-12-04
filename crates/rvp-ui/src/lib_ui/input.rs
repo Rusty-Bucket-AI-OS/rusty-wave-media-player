@@ -340,9 +340,13 @@ impl Ui {
     pub(crate) fn ent_item(&self, kind: EntKind, ctx: &LibCtx<'_>, model: &UiModel) -> Option<u32> {
         match kind {
             EntKind::Track { id, .. } | EntKind::Video { id, .. } => Some(id),
-            EntKind::PlEntry { pl, idx } => {
-                ctx.lib.playlist(pl)?.entries.get(idx)?.track.filter(|t| ctx.lib.track(*t).is_some())
-            }
+            EntKind::PlEntry { pl, idx } => ctx
+                .lib
+                .playlist(pl)?
+                .entries
+                .get(idx)?
+                .track
+                .filter(|t| ctx.lib.track(*t).is_some() || ctx.lib.video(*t).is_some()),
             EntKind::Queue(q) => model.playlist.iter().find(|e| e.id == q)?.track,
             _ => None,
         }
