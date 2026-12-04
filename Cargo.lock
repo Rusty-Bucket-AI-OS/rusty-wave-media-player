@@ -3170,6 +3170,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rvp-mcp"
+version = "1.0.0-rc9.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rvp-par"
 version = "1.0.0-rc9.1"
 dependencies = [
