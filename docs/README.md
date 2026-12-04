@@ -19,7 +19,8 @@ Back to the [project README](../README.md).
 | [release/packaging.md](release/packaging.md) | Building and signing every package, the release site, version spellings |
 | [release/release-testing.md](release/release-testing.md) | The manual test checklist for every package and OS |
 | **History** | |
-| [audits/](audits/audit-1.0.0-rc1.md) | The 1.0.0-rc1 audit and its fixes |
+| [audits/audit-2026-12-03.md](audits/audit-2026-12-03.md) | Bug and performance audit of rc9.1 plus 20 commits (open) |
+| [audits/audit-1.0.0-rc1.md](audits/audit-1.0.0-rc1.md) | The 1.0.0-rc1 audit and its fixes |
 | [reviews/](reviews/app-api-v0-review.md) | The Rusty Bucket App API review |
 | [screenshots/](screenshots/) | Screenshots of the current UI (`tools/screenshots-desktop.sh`, `cargo xtask e2e --screenshots`) |
 
