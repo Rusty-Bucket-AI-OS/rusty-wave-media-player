@@ -2381,3 +2381,14 @@ fn the_rail_glides_with_motion_and_the_toggle_has_a_tooltip() {
     let tip = r.ui.lib_tip_text(crate::lib_ui::LibHit::RailToggle, &r.m, &ctx).unwrap();
     assert!(tip.0.contains("Show the side menu in full") && tip.1 == "Ctrl+B", "{tip:?}");
 }
+
+#[test]
+fn the_top_of_a_queue_or_playlist_says_how_many_songs_and_how_long() {
+    use super::draw::count_and_time as t;
+    const MIN: i64 = 60_000_000;
+    assert_eq!(t(24, 92 * MIN, 0), "24 songs \u{b7} 1 h 32 min");
+    assert_eq!(t(1, 3 * MIN, 0), "1 song \u{b7} 3 min");
+    assert_eq!(t(5, 12 * MIN, 2), "5 songs \u{b7} 12 min+", "some lengths are not known");
+    assert_eq!(t(3, 0, 3), "3 songs", "none is known: no time at all");
+    assert_eq!(t(0, 0, 0), "0 songs");
+}

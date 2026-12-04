@@ -800,7 +800,8 @@ mod transport_label_tests {
 
     #[test]
     fn next_and_previous_name_what_they_will_play_or_say_restart() {
-        let mut m = UiModel { can_next: true, next_label: Some("Dawn \u{2014} Ada".into()), ..UiModel::default() };
+        let mut m =
+            UiModel { can_next: true, next_label: Some("Dawn \u{2014} Ada".into()), ..UiModel::default() };
         m.prev_label = Some("Dusk \u{2014} Bo".into());
         let text = |b, m: &UiModel| btn_text(b, m, false, View::Albums).unwrap().0;
         assert_eq!(text(Btn::Next, &m), "Next: Dawn \u{2014} Ada");

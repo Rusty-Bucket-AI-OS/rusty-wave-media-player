@@ -129,7 +129,29 @@ impl Library {
         }
     }
 
-    fn entry_for(&self, id: TrackId) -> Option<PlEntry> {
+    /// The length of a playlist: the sum of the lengths that are known (the library's, else what the playlist file said), in microseconds, and
+    /// how many entries have none.
+    pub fn playlist_duration(&self, p: &SavedPlaylist) -> (i64, usize) {
+        let (mut known, mut unknown) = (0i64, 0usize);
+        for e in &p.entries {
+            let lib = e.track.and_then(|t| self.track(t)).map(|t| t.duration_us).filter(|d| *d > 0);
+            match lib.or(e.seconds.filter(|s| *s > 0.0).map(|s| (s * 1_000_000.0) as i64)) {
+                Some(d) => known += d,
+                None => unknown += 1,
+            }
+        }
+        (known, unknown)
+    }
+
+    /// Append entries as they are (a queue saved as a playlist: items that are not library tracks are kept by their path).
+    pub fn playlist_add_entries(&mut self, id: u32, entries: Vec<PlEntry>) {
+        if let Some(p) = self.playlist_mut(id) {
+            p.entries.extend(entries);
+        }
+    }
+
+    /// The entry for library track `id`.
+    pub fn entry_for(&self, id: TrackId) -> Option<PlEntry> {
         let t = self.track(id)?;
         Some(PlEntry {
             path: t.path.clone(),
@@ -284,6 +306,24 @@ mod tests {
         );
         assert_eq!(l.resolve_path("nothing.mp3"), None);
         assert_eq!(l.resolve_path("http://x/stream"), None);
+    }
+
+    #[test]
+    fn a_playlists_length_sums_what_is_known_and_counts_what_is_not() {
+        let mut l = library();
+        l.tracks.iter_mut().find(|t| t.id == 1).unwrap().duration_us = 90_000_000;
+        l.tracks.iter_mut().find(|t| t.id == 2).unwrap().duration_us = 0;
+        let id = l.create_playlist("x");
+        l.playlist_add(id, &[1, 2]);
+        let gone = |seconds| PlEntry { path: "/gone.flac".into(), title: None, seconds, track: None };
+        l.playlist_add_entries(id, vec![gone(Some(30.0)), gone(None)]);
+        let p = l.playlist(id).unwrap().clone();
+        assert_eq!(p.entries.len(), 4);
+        assert_eq!(
+            l.playlist_duration(&p),
+            (120_000_000, 2),
+            "the library's length, else the file's; two have none"
+        );
     }
 
     #[test]

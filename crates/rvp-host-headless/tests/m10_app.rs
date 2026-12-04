@@ -454,6 +454,61 @@ fn a_playlist_with_a_missing_file_keeps_it_flagged() {
     assert_eq!(r.app.playlist().len(), have);
 }
 
+/// Type a name into the playlist prompt and confirm it; the newest playlist.
+fn save_queue_as(r: &mut Rig, name: &str) -> rvp_library::SavedPlaylist {
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::Queue));
+    r.act(Action::Lib(LibAction::NewPlaylistFrom(Scope::Queue)));
+    assert!(r.app.ui().lib_state().typing());
+    for c in name.chars() {
+        r.key(Key::Char(c));
+    }
+    r.key(Key::Enter);
+    r.run(50);
+    let pl = r.app.library().playlists().last().unwrap().clone();
+    assert_eq!(pl.name, name);
+    pl
+}
+
+/// "Save queue as playlist" keeps every item of the queue, in the order it plays: also items that were opened by hand (they carry no library
+/// id; the playlist used to come out empty) and, shuffled, in the shuffled order.
+#[test]
+fn saving_the_queue_as_a_playlist_keeps_every_item_in_play_order() {
+    if skip() {
+        return;
+    }
+    // A shuffled album: the playlist is the queue as shown.
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::ToggleShuffle);
+    r.run(100);
+    let shown: Vec<Option<u32>> = r.app.model().playlist.iter().map(|e| e.track).collect();
+    assert_eq!(shown.len(), album.tracks.len());
+    let pl = save_queue_as(&mut r, "Shuffled");
+    assert_eq!(pl.entries.iter().map(|e| e.track).collect::<Vec<_>>(), shown);
+    // A library song opened by hand has no library id in the queue: it is found by its name.
+    let mut r = Rig::scanned();
+    let audio =
+        music().join("Aurora Vale/Daybreak").read_dir().unwrap().map(|e| e.unwrap().path()).min().unwrap();
+    r.app.open(&mut r.host, FileSource::open(&audio.to_string_lossy()).unwrap());
+    r.run(600);
+    assert_eq!(r.app.playlist().len(), 1);
+    assert_eq!(r.app.playlist().items()[0].track, None);
+    let pl = save_queue_as(&mut r, "By hand");
+    assert_eq!(pl.entries.len(), 1, "the item is saved");
+    assert!(pl.entries[0].track.is_some(), "and matched to its library track");
+    // A file the library does not have is kept by its name, never dropped.
+    let video = fixtures_dir().join("av1_opus.webm");
+    r.app.open(&mut r.host, FileSource::open(&video.to_string_lossy()).unwrap());
+    r.run(600);
+    let n = r.app.playlist().len();
+    let pl = save_queue_as(&mut r, "With a film");
+    assert_eq!(pl.entries.len(), n);
+    assert!(pl.entries.iter().any(|e| e.track.is_none() && e.path.ends_with("av1_opus.webm")));
+}
+
 #[test]
 fn audio_opened_from_outside_goes_to_the_library_face_and_video_to_the_player() {
     if skip() {
