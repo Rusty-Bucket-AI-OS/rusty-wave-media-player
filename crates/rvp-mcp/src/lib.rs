@@ -19,8 +19,11 @@ use serde_json::{Value, json};
 pub const MODERN_VERSION: &str = "2026-07-28";
 /// Legacy (handshake) revisions accepted in `initialize`, newest first.
 pub const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18"];
-/// Settings an agent may read and write. Provisional names: the desktop host maps them to its own preferences.
-pub const SETTINGS_ALLOWLIST: &[&str] = &["crossfade_seconds", "gapless", "replay_gain", "subtitles"];
+/// Settings an agent may read and write: the fields of the app's audio settings (`rvp_core::settings::AudioSettings`,
+/// stored under `settings/audio`), with the same names. Values: `crossfade`, `auto_level`, `echo_skip` booleans;
+/// `crossfade_secs` 2..=10; `target_lufs` -23..=-10; `level_mode` "track" or "album".
+pub const SETTINGS_ALLOWLIST: &[&str] =
+    &["crossfade", "crossfade_secs", "auto_level", "target_lufs", "level_mode", "echo_skip"];
 
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_NAME: &str = "rusty-wave";
@@ -40,17 +43,44 @@ pub mod code {
     pub const UNSUPPORTED_VERSION: i64 = -32022;
 }
 
+/// Tool calls allowed in a burst per connection.
+pub const RATE_BURST: f64 = 20.0;
+/// Tool calls refilled per second per connection (sustained rate).
+pub const RATE_PER_SEC: f64 = 10.0;
+
 /// One MCP connection's state over a [`Player`].
 pub struct Server<P: Player> {
     player: P,
     version: String,
     legacy: Option<String>,
+    tokens: f64,
+    last: Option<std::time::Instant>,
 }
 
 impl<P: Player> Server<P> {
     /// A server for one connection. `version` is the app version reported as `serverInfo.version`.
     pub fn new(player: P, version: &str) -> Self {
-        Self { player, version: version.into(), legacy: None }
+        Self { player, version: version.into(), legacy: None, tokens: RATE_BURST, last: None }
+    }
+
+    /// Like [`Self::handle_line`] at a given time (the rate limiter's clock; tests pass their own instants).
+    pub fn handle_line_at(&mut self, line: &str, now: std::time::Instant) -> Option<String> {
+        if let Some(last) = self.last {
+            let dt = now.saturating_duration_since(last).as_secs_f64();
+            self.tokens = (self.tokens + dt * RATE_PER_SEC).min(RATE_BURST);
+        }
+        self.last = Some(now);
+        self.process(line)
+    }
+
+    /// Spend one tool-call token; false when the connection is over its rate.
+    fn take_token(&mut self) -> bool {
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
     }
 
     /// The player, for the host and for tests.
@@ -60,6 +90,10 @@ impl<P: Player> Server<P> {
 
     /// Handle one JSON-RPC message (one line); returns the reply, or `None` for notifications and responses.
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
+        self.handle_line_at(line, std::time::Instant::now())
+    }
+
+    fn process(&mut self, line: &str) -> Option<String> {
         let msg: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(e) => return Some(error(Value::Null, code::PARSE, &format!("parse error: {e}"), None)),
@@ -119,6 +153,10 @@ impl<P: Player> Server<P> {
                 "instructions": INSTRUCTIONS,
             })),
             "tools/list" => Ok(json!({"tools": tools::list()})),
+            "tools/call" if !self.take_token() => Ok(json!({
+                "content": [{"type": "text", "text": "rate limited: too many tool calls, retry in a moment"}],
+                "isError": true,
+            })),
             "tools/call" => tools::call(&mut self.player, params),
             "resources/list" => Ok(json!({"resources": tools::resources()})),
             "resources/read" => tools::read_resource(&self.player, params),

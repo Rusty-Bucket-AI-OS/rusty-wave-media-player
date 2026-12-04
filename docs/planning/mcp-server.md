@@ -3,7 +3,8 @@
 Back to the [docs index](../README.md). Related: [host API](../reference/host-api.md) (the now-playing and library
 interfaces the server reads).
 
-Owner: Rusty Wave coder · Status: protocol core implemented in `crates/rvp-mcp` (2026-12-03), host wiring not started ·
+Owner: Rusty Wave coder · Status: protocol core in `crates/rvp-mcp`; desktop transport tools, socket and `--mcp` bridge behind the `mcp`
+feature (2026-12-03); queue, library, playlists and settings not wired ·
 Last updated: 2026-12-03
 
 ## 1. What it is
@@ -81,8 +82,9 @@ All arguments are validated in `rvp-mcp` before the player sees them (a bad valu
 | `playlist_add` | `playlist`, `id` or `path` | Append |
 | `settings_get`, `settings_set` | `key` (allowlist), `value` | Read/write a safe setting |
 
-Settings allowlist (provisional names, mapped by the host to its preferences): `crossfade_seconds`, `gapless`,
-`replay_gain`, `subtitles`. Never exposed: library folders, update channel, signing keys, file associations, anything
+Settings allowlist: the app's audio settings, with their own field names (`rvp_core::settings::AudioSettings`, stored
+under `settings/audio`): `crossfade` (bool), `crossfade_secs` (2..=10), `auto_level` (bool), `target_lufs`
+(-23..=-10), `level_mode` (`track` or `album`), `echo_skip` (bool). Never exposed: library folders, update channel, signing keys, file associations, anything
 that writes outside the app's data dir.
 
 ## 5. Resources
@@ -123,15 +125,26 @@ Notifications and responses from the client get no reply.
 
 Done (2026-12-03): `rvp-mcp` crate: `Player` trait, dual-era JSON-RPC dispatch (`initialize`, `ping`,
 `server/discover`, `tools/list`, `tools/call`, `resources/list`, `resources/read`), argument validation, stdio loop;
-protocol tests against a fake player (`crates/rvp-mcp/tests/protocol.rs`).
+protocol tests against a fake player (`crates/rvp-mcp/tests/protocol.rs`). Rate limiting: a per-connection token
+bucket on `tools/call` (burst `RATE_BURST` 20, refill `RATE_PER_SEC` 10/s; over it, a tool result with `isError` and
+"rate limited"). Settings allowlist set to the real audio-settings names.
+
+Done in `rvp-host-desktop` behind the `mcp` cargo feature (off by default; Unix only so far): `src/mcp.rs`.
+
+- `McpLink` is one more `NowPlaying` (the host's `NowFanout` feeds the media controls and the MCP link alike and
+  merges their commands), so agents see what the player reports and their transport commands go through the same
+  path as the media keys.
+- `AppPlayer` implements `rvp_mcp::Player`: play, pause, toggle, next, prev, seek, volume and `now_playing` work;
+  the rest answer `isError` "not available over MCP in this build yet".
+- The window starts a listener on `$XDG_RUNTIME_DIR/rusty-wave/control.sock` (dir 0700, socket 0600; a stale socket
+  is replaced, a live one or a non-socket is left alone and MCP stays off).
+- `rusty-wave --mcp` bridges stdin/stdout to that socket; with no running app it exits 1 with a message.
 
 Left:
 
-1. `rvp-host-desktop`: an `rvp_mcp::Player` over the real app state, behind a `mcp` cargo feature.
-2. The control socket (Unix and Windows) and the `--mcp` bridge that attaches or starts headless.
-3. Settings allowlist names checked against the host's real preferences.
-4. Resource subscriptions; optional streamable HTTP.
-5. Verify the resources shapes against `schema.ts` (section 2).
-6. Rate limiting of tool calls (the tools page says servers MUST rate limit): a per-connection token bucket in the
-   bridge.
-7. User docs (how to add Rusty Wave to an MCP client) once `--mcp` ships.
+1. Shuffle, repeat, queue, library search, play by id/path, playlists, settings in `AppPlayer`: they need a command
+   channel into `rvp-app` beyond `TransportCommand` (main-thread calls on the app state).
+2. `--mcp` starting headless when no app is running; the Windows named pipe.
+3. Resource subscriptions; optional streamable HTTP.
+4. Verify the resources shapes against `schema.ts` (section 2).
+5. The feature in release builds (`cargo xtask dist`), then user docs (how to add Rusty Wave to an MCP client).

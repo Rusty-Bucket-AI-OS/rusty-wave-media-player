@@ -309,14 +309,75 @@ pub struct DesktopHost {
     pub storage: FileStorage,
     /// Library folders.
     pub library: DesktopLibrary,
-    /// The system media controls, if they could be started.
-    pub media: Option<DesktopNowPlaying>,
+    /// Everything that mirrors now-playing and sends transport commands: the system media controls, and the MCP
+    /// server with the `mcp` feature.
+    pub now: NowFanout,
     /// Update checks and the app-menu entry (off in scripted runs unless asked for).
     pub services: Option<crate::services::DesktopServices>,
     /// Replaces library files (the tag editor).
     pub writer: crate::writer::DesktopWriter,
     /// Fetching a link for the theme dialog.
     pub net: crate::net::DesktopNet,
+}
+
+/// Fans the player's now-playing reports out to every listener and merges their commands (media controls first).
+#[derive(Default)]
+pub struct NowFanout {
+    /// The system media controls, if they could be started.
+    pub media: Option<DesktopNowPlaying>,
+    /// The MCP server's link, if it is listening.
+    #[cfg(all(feature = "mcp", unix))]
+    pub mcp: Option<crate::mcp::McpLink>,
+}
+
+impl NowFanout {
+    fn any(&self) -> bool {
+        #[cfg(all(feature = "mcp", unix))]
+        if self.mcp.is_some() {
+            return true;
+        }
+        self.media.is_some()
+    }
+}
+
+impl NowPlaying for NowFanout {
+    fn set_metadata(&mut self, meta: &rvp_host::NowPlayingMeta) {
+        if let Some(m) = self.media.as_mut() {
+            m.set_metadata(meta);
+        }
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(m) = self.mcp.as_mut() {
+            m.set_metadata(meta);
+        }
+    }
+    fn set_playback(&mut self, p: &rvp_host::Playback) {
+        if let Some(m) = self.media.as_mut() {
+            m.set_playback(p);
+        }
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(m) = self.mcp.as_mut() {
+            m.set_playback(p);
+        }
+    }
+    fn set_volume(&mut self, v: f32) {
+        if let Some(m) = self.media.as_mut() {
+            m.set_volume(v);
+        }
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(m) = self.mcp.as_mut() {
+            m.set_volume(v);
+        }
+    }
+    fn poll_command(&mut self) -> Option<rvp_host::TransportCommand> {
+        if let Some(c) = self.media.as_mut().and_then(NowPlaying::poll_command) {
+            return Some(c);
+        }
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(c) = self.mcp.as_mut().and_then(NowPlaying::poll_command) {
+            return Some(c);
+        }
+        None
+    }
 }
 
 impl DesktopHost {
@@ -330,7 +391,7 @@ impl DesktopHost {
             input: DesktopInput::default(),
             storage: FileStorage::new(data_dir),
             library: DesktopLibrary::new(),
-            media: None,
+            now: NowFanout::default(),
             services: None,
             writer: Default::default(),
             net: crate::net::DesktopNet::new(),
@@ -369,7 +430,7 @@ impl Host for DesktopHost {
         }
     }
     fn now_playing(&mut self) -> Option<&mut dyn NowPlaying> {
-        self.media.as_mut().map(|m| m as &mut dyn NowPlaying)
+        if self.now.any() { Some(&mut self.now as &mut dyn NowPlaying) } else { None }
     }
     fn library(&mut self) -> Option<&mut dyn Library> {
         Some(&mut self.library)

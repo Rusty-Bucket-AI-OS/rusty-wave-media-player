@@ -15,6 +15,8 @@ pub mod host;
 pub mod input;
 pub mod links;
 pub mod media;
+#[cfg(all(feature = "mcp", unix))]
+pub mod mcp;
 pub mod net;
 pub mod services;
 pub mod smoke;
@@ -31,6 +33,14 @@ pub use window::{APP_ID, APP_NAME};
 
 /// The program: parse the command line, run the window, return the exit code.
 pub fn main_with_args(args: Vec<String>) -> i32 {
+    #[cfg(all(feature = "mcp", unix))]
+    if args.first().map(String::as_str) == Some("--mcp") {
+        let Some(path) = mcp::socket_path() else {
+            eprintln!("rusty-wave: --mcp needs XDG_RUNTIME_DIR");
+            return 1;
+        };
+        return mcp::bridge(&path);
+    }
     let opts = match cli::parse(args) {
         Ok(o) => o,
         Err(e) => {

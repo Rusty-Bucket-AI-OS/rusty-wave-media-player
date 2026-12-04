@@ -172,14 +172,14 @@ fn tools_call_drives_the_player() {
     call(&mut s, "repeat", json!({"mode": "one"}));
     call(&mut s, "queue_play_next", json!({"path": "/music/a.flac"}));
     call(&mut s, "play_item", json!({"id": "t1"}));
-    call(&mut s, "settings_set", json!({"key": "gapless", "value": false}));
+    call(&mut s, "settings_set", json!({"key": "echo_skip", "value": false}));
     let log = &s.player().log;
     assert_eq!(log[0], "play");
     assert_eq!(log[1], "seek 42.5");
     assert_eq!(log[2], "repeat One");
     assert_eq!(log[3], r#"add Path("/music/a.flac") Next"#);
     assert_eq!(log[4], r#"play_item Id("t1")"#);
-    assert_eq!(log[5], "set gapless=false");
+    assert_eq!(log[5], "set echo_skip=false");
     assert_eq!(s.player().volume, 0.25);
     let np = call(&mut s, "now_playing", json!({}));
     assert_eq!(np["result"]["structuredContent"]["title"], "Song");
@@ -226,7 +226,7 @@ fn bad_argument_values_are_tool_errors() {
         ("library_search", json!({"kind": "genre", "query": "x"})),
         ("playlist_create", json!({"name": "  "})),
         ("settings_get", json!({"key": "library_roots"})),
-        ("settings_set", json!({"key": "gapless"})),
+        ("settings_set", json!({"key": "echo_skip"})),
     ] {
         let r = call(&mut s, name, args.clone());
         assert_eq!(r["result"]["isError"], true, "{name} {args}");
@@ -261,6 +261,29 @@ fn resources_list_and_read() {
     assert_eq!(serde_json::from_str::<Value>(text).expect("invariant: json")["tracks"], 3);
     let r = send(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{{"uri":"file:///etc/passwd",{META}}}}}"#));
     assert_eq!(r["error"]["code"], code::INVALID_PARAMS);
+}
+
+#[test]
+fn tool_calls_are_rate_limited_per_connection() {
+    let mut s = server();
+    let t0 = std::time::Instant::now();
+    let req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"play","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#;
+    let at = |s: &mut Server<Fake>, t| -> Value {
+        serde_json::from_str(&s.handle_line_at(req, t).expect("invariant: reply")).expect("invariant: json")
+    };
+    for _ in 0..rvp_mcp::RATE_BURST as usize {
+        assert_eq!(at(&mut s, t0)["result"]["isError"], false);
+    }
+    let r = at(&mut s, t0);
+    assert_eq!(r["result"]["isError"], true);
+    assert!(r["result"]["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("rate limited")));
+    // Non-tool requests are not limited.
+    assert!(s.handle_line_at(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#, t0).is_some_and(|l| l.contains("result")));
+    // One token back after 1 / RATE_PER_SEC seconds.
+    let t1 = t0 + std::time::Duration::from_secs_f64(1.0 / rvp_mcp::RATE_PER_SEC);
+    assert_eq!(at(&mut s, t1)["result"]["isError"], false);
+    assert_eq!(at(&mut s, t1)["result"]["isError"], true);
+    assert_eq!(s.player().log.len(), rvp_mcp::RATE_BURST as usize + 1);
 }
 
 #[test]

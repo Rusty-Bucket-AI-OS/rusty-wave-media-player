@@ -230,8 +230,16 @@ impl Handler {
         let hwnd = hwnd_of(window);
         let cache = self.host.storage.dir().join("cache");
         match DesktopNowPlaying::new(APP_NAME, &dbus_name, hwnd, cache) {
-            Ok(m) => self.host.media = Some(m),
+            Ok(m) => self.host.now.media = Some(m),
             Err(e) => eprintln!("rusty-wave: media controls are not available: {e}"),
+        }
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(path) = crate::mcp::socket_path() {
+            let (link, player) = crate::mcp::link();
+            match crate::mcp::listen(&path, player) {
+                Ok(()) => self.host.now.mcp = Some(link),
+                Err(e) => eprintln!("rusty-wave: the MCP server is not available: {e}"),
+            }
         }
     }
 
@@ -357,7 +365,7 @@ impl Handler {
     }
 
     fn handle_media_requests(&mut self, el: &ActiveEventLoop) {
-        while let Some(r) = self.host.media.as_mut().and_then(|m| m.poll_raise()) {
+        while let Some(r) = self.host.now.media.as_mut().and_then(|m| m.poll_raise()) {
             match r {
                 Raise::Window => {
                     if let Some(w) = &self.window {

@@ -39,6 +39,13 @@ png = "0.18"
 # The clipboard, for pasting a link or a style sheet into the theme dialog and the search box (text only: no image support compiled in).
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
+# The MCP server for AI agents (`mcp` feature, off by default): see docs/planning/mcp-server.md.
+rvp-mcp = { path = "../rvp-mcp", optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+mcp = ["dep:rvp-mcp", "dep:serde_json"]
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Foundation"] }
 

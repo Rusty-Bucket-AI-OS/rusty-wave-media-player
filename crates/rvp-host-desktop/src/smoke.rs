@@ -228,7 +228,7 @@ impl Smoke {
             host.audio.frames_written(),
             host.audio.frames_played(),
             host.audio.failed(),
-            host.media.is_some(),
+            host.now.media.is_some(),
             if app.ui().mode() == Mode::Library { "library" } else { "player" },
             m.fullscreen,
             app.library().track_count(),
