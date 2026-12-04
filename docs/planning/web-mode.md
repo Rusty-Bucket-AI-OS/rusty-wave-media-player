@@ -7,9 +7,10 @@ Status: written up 2026-10-11 at the user's request. Decisions still open are li
 
 **First slice started 2026-12-03 (branch `feat/url-media`, not merged):** the `rvp-netsource` crate (a seekable HTTP(S)
 `Source` with range reads, read-ahead, reconnect, URL and address checks, size/redirect caps and timeouts; M3U/PLS over
-HTTP) and the desktop host opening `http(s)://` queue and library ids through it. Still to do: "Add URL…" in the
-library and queue menus with Ctrl+U and a URL prompt, the "not secure" note, titles from tags, and moving network opens
-and reads off the UI thread (they block today, up to the timeouts).
+HTTP) and the desktop host opening `http(s)://` queue and library ids through it. Network opens and reads run on a
+worker (`AsyncHttpSource`): the UI thread only sees `Pending` until the data is there. Still to do: "Add URL…" in the
+library and queue menus with Ctrl+U and a URL prompt, the "not secure" note, expanding `.m3u`/`.pls` URLs into queue
+entries (today they go through the existing playlist import into the library), and titles from tags.
 
 ## 1. What it is
 
