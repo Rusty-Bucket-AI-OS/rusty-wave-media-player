@@ -760,13 +760,8 @@ impl App {
         H::Source: 'static,
     {
         match a {
-            LibAction::OnSelection(act, pl) => {
-                let ctx = Self::lib_ctx(&self.lib, None);
-                let acts = self.ui.selection_lib_actions(act, pl, &ctx);
-                for a in acts {
-                    self.apply_lib(host, a, now);
-                }
-            }
+            // The UI expands these into plain actions before they leave `handle_lib`; one arriving here has nothing left to do.
+            LibAction::OnSelection(..) => {}
             LibAction::Play(scope, how) => {
                 let (ids, start) = self.lib_scope(scope);
                 self.queue_tracks(host, &ids, how, start, now);

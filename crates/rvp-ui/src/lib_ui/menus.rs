@@ -37,6 +37,19 @@ fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
     MenuItem::parent("Add to playlist", sub)
 }
 
+/// "New playlist…" and the saved playlists, for adding the whole multi-selection.
+pub(super) fn selection_playlists(ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    use super::selection::SelAction;
+    let on = |pl: Option<u32>| Action::Lib(LibAction::OnSelection(SelAction::AddToPlaylist, pl));
+    let mut sub = alloc::vec![item("New playlist\u{2026}", on(None))];
+    for (i, p) in ctx.lib.playlists().iter().enumerate().take(14) {
+        let mut m = item(&p.name, on(Some(p.id)));
+        m.separator = i == 0;
+        sub.push(m);
+    }
+    sub
+}
+
 /// The menu of a multi-selection: the selection bar's actions (Remove only where it applies) over every picked item.
 pub(super) fn selection_menu(ui: &Ui, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
     use super::selection::{SelAction, bar_actions, count_label};
@@ -51,13 +64,7 @@ pub(super) fn selection_menu(ui: &Ui, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
             SelAction::Play => item("Play", on(a, None)),
             SelAction::PlayNext => item("Play next", on(a, None)),
             SelAction::AddToQueue => item("Add to queue", on(a, None)),
-            SelAction::AddToPlaylist => {
-                let sub: Vec<MenuItem> =
-                    ctx.lib.playlists().iter().take(14).map(|p| item(&p.name, on(a, Some(p.id)))).collect();
-                let mut m = MenuItem::parent("Add to playlist", sub);
-                m.enabled = !ctx.lib.playlists().is_empty();
-                m
-            }
+            SelAction::AddToPlaylist => MenuItem::parent("Add to playlist", selection_playlists(ctx)),
             SelAction::Remove => {
                 let mut m = item("Remove", on(a, None));
                 m.separator = true;

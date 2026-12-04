@@ -317,6 +317,7 @@ impl Ui {
             Scope::AllTracks => lib.sorted_tracks(self.lib.track_sort, self.lib.track_asc),
             Scope::FavoriteTracks => lib.favorite_tracks(),
             Scope::FavoriteVideos => lib.favorite_videos(),
+            Scope::Selection => self.selection_tracks(ctx, model),
             Scope::ListFrom(_) | Scope::List => {
                 self.lib.rows.as_ref().map(|r| r.list.clone()).unwrap_or_default()
             }
@@ -414,6 +415,9 @@ impl Ui {
                 }
                 return LibHit::Menu(pi, usize::MAX);
             }
+        }
+        if let Some(i) = self.lib.sel_btns.iter().position(|(_, r)| r.contains(x, y)) {
+            return LibHit::SelBar(i);
         }
         let view = self.lib.view;
         // The bar (in the visualizer it floats over the picture and is only there while it shows).
@@ -710,6 +714,7 @@ impl Ui {
             }
             InputEvent::KeyUp { .. } => {}
         }
+        self.expand_selection_actions(&mut out, ctx);
         out
     }
 
@@ -1028,6 +1033,11 @@ impl Ui {
             }
             LibHit::SortCol(c) => self.sort_by_column(c),
             LibHit::Button(id) => self.activate_button(id, model, ctx, out),
+            LibHit::SelBar(i) => {
+                if let Some(&(a, r)) = self.lib.sel_btns.get(i) {
+                    self.sel_bar_action(a, r, ctx, out);
+                }
+            }
             LibHit::Bar(b) => self.activate_bar(b, model, ctx, out),
             LibHit::BarInfo => self.show_view(View::NowPlaying),
             LibHit::Viz(i) => out.push(match i {

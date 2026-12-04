@@ -6,6 +6,8 @@
 //! in which a tap toggles.
 use super::rows::{Ent, EntKind};
 use super::{Detail, Enqueue, LibAction, Scope, View};
+use crate::actions::Action;
+use crate::model::UiModel;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
@@ -172,25 +174,21 @@ pub fn removable(view: View, detail: Option<Detail>) -> bool {
     matches!(view, View::Queue | View::History | View::Favorites | View::Playlists) || matches!(detail, Some(Detail::Playlist(_)))
 }
 
-/// The library actions that carry out a queue or playlist action on the picked items, given each one's [`Scope`] in list order.
-/// Play replaces the queue with the first and appends the rest; Play next inserts them in reverse so they play in list order;
-/// Add to playlist needs an existing playlist (`None` gives nothing: a new playlist goes through the name prompt first). Remove and
-/// Clear are not queue actions and give nothing here.
-pub fn queue_actions(act: SelAction, scopes: &[Scope], playlist: Option<u32>) -> Vec<LibAction> {
-    match act {
-        SelAction::Play => scopes
-            .iter()
-            .enumerate()
-            .map(|(i, s)| LibAction::Play(*s, if i == 0 { Enqueue::Now } else { Enqueue::Append }))
-            .collect(),
-        SelAction::PlayNext => scopes.iter().rev().map(|s| LibAction::Play(*s, Enqueue::Next)).collect(),
-        SelAction::AddToQueue => scopes.iter().map(|s| LibAction::Play(*s, Enqueue::Append)).collect(),
+/// The library action that carries out a queue or playlist action on the whole selection at once ([`Scope::Selection`]), so the
+/// queue changes in one step and a playlist gets one "Added N" notice. Add to playlist with no playlist asks for a new one's name.
+/// Remove and Clear are not queue actions and give `None`.
+pub fn queue_action(act: SelAction, playlist: Option<u32>) -> Option<LibAction> {
+    let sel = Scope::Selection;
+    Some(match act {
+        SelAction::Play => LibAction::Play(sel, Enqueue::Now),
+        SelAction::PlayNext => LibAction::Play(sel, Enqueue::Next),
+        SelAction::AddToQueue => LibAction::Play(sel, Enqueue::Append),
         SelAction::AddToPlaylist => match playlist {
-            Some(pl) => scopes.iter().map(|s| LibAction::AddToPlaylist(pl, *s)).collect(),
-            None => Vec::new(),
+            Some(pl) => LibAction::AddToPlaylist(pl, sel),
+            None => LibAction::NewPlaylistFrom(sel),
         },
-        SelAction::Remove | SelAction::Clear => Vec::new(),
-    }
+        SelAction::Remove | SelAction::Clear => return None,
+    })
 }
 
 /// Removing picked entries of a saved playlist: highest index first, so each removal leaves the indices still to go valid.
@@ -201,37 +199,82 @@ pub fn remove_pl_entries(entries: &[(u32, usize)]) -> Vec<LibAction> {
 }
 
 impl crate::ui::Ui {
-    /// The library actions that carry out `act` on the multi-selected items of the view on screen (Clear clears and gives none).
-    /// Queue rows and playlist entries take part only in Remove (playlist entries) for now.
-    pub fn selection_lib_actions(
-        &mut self,
-        act: SelAction,
-        playlist: Option<u32>,
-        ctx: &super::LibCtx<'_>,
-    ) -> Vec<LibAction> {
+    /// The actions that carry out `act` on the multi-selected items of the view on screen. Clear clears and gives none. Remove
+    /// takes queue rows out of the queue, entries out of their playlist, rows out of the history and songs or videos out of the
+    /// favorites (never a library file); it clears the selection, whose indices no longer match the list.
+    pub fn selection_actions(&mut self, act: SelAction, playlist: Option<u32>, ctx: &super::LibCtx<'_>) -> Vec<Action> {
         if act == SelAction::Clear {
             self.lib.multi.clear();
             self.dirty = true;
             return Vec::new();
         }
+        if act != SelAction::Remove {
+            return queue_action(act, playlist).map(Action::Lib).into_iter().collect();
+        }
         let Some(rows) = &self.lib.rows else { return Vec::new() };
         let t = self.lib.multi.targets(&rows.ents);
-        if act == SelAction::Remove {
-            return remove_pl_entries(&t.pl_entries);
+        let mut out: Vec<Action> = t.queue_items.iter().map(|&q| Action::RemoveItem(q)).collect();
+        out.extend(remove_pl_entries(&t.pl_entries).into_iter().map(Action::Lib));
+        if self.lib.view == View::History {
+            let seqs = self.lib.multi.indices().filter_map(|i| rows.hist.get(&i)).map(|h| h.seq);
+            out.extend(seqs.map(|q| Action::Lib(LibAction::RemoveFromHistory(q))));
+        } else if self.lib.view == View::Favorites && self.lib.detail.is_none() {
+            let ids = t.tracks.iter().chain(t.videos.iter()).copied().filter(|&id| ctx.lib.is_favorite(id));
+            out.extend(ids.map(|id| Action::Lib(LibAction::ToggleFavorite(id))));
         }
-        let mut scopes = Vec::new();
+        self.lib.multi.clear();
+        self.dirty = true;
+        out
+    }
+
+    /// Replace every [`LibAction::OnSelection`] in `out` (from the selection menu or bar) with the actions it stands for.
+    pub(crate) fn expand_selection_actions(&mut self, out: &mut Vec<Action>, ctx: &super::LibCtx<'_>) {
+        if !out.iter().any(|a| matches!(a, Action::Lib(LibAction::OnSelection(..)))) {
+            return;
+        }
+        let mut v = Vec::with_capacity(out.len());
+        for a in core::mem::take(out) {
+            match a {
+                Action::Lib(LibAction::OnSelection(act, pl)) => v.extend(self.selection_actions(act, pl, ctx)),
+                a => v.push(a),
+            }
+        }
+        *out = v;
+    }
+
+    /// The tracks of the picked items, in list order: a song or video itself, every track of a picked album, artist or playlist,
+    /// the track behind a queue row or playlist entry.
+    pub(crate) fn selection_tracks(&self, ctx: &super::LibCtx<'_>, model: &UiModel) -> Vec<u32> {
+        let Some(rows) = &self.lib.rows else { return Vec::new() };
+        let mut ids = Vec::new();
         for e in self.lib.multi.indices().filter_map(|i| rows.ents.get(i)) {
-            let s = match e.kind {
-                EntKind::Track { id, .. } => Some(Scope::Track(id)),
-                EntKind::Video { id, .. } => Some(Scope::Video(id)),
-                EntKind::Album(ai) => ctx.lib.albums().get(ai).map(|a| Scope::Album(a.id)),
-                EntKind::Artist(ai) => ctx.lib.artists().get(ai).map(|a| Scope::Artist(a.id)),
-                EntKind::Playlist(p) => Some(Scope::Playlist(p)),
-                EntKind::Queue(_) | EntKind::PlEntry { .. } => None,
-            };
-            scopes.extend(s);
+            match e.kind {
+                EntKind::Track { id, .. } | EntKind::Video { id, .. } => ids.push(id),
+                EntKind::Album(ai) => ids.extend(ctx.lib.albums().get(ai).map(|a| a.tracks.clone()).unwrap_or_default()),
+                EntKind::Artist(ai) => {
+                    if let Some(a) = ctx.lib.artists().get(ai) {
+                        ids.extend(self.scope_tracks(Scope::Artist(a.id), ctx, model));
+                    }
+                }
+                EntKind::Playlist(p) => ids.extend(self.scope_tracks(Scope::Playlist(p), ctx, model)),
+                EntKind::Queue(q) => ids.extend(model.playlist.iter().find(|x| x.id == q).and_then(|x| x.track)),
+                EntKind::PlEntry { pl, idx } => {
+                    ids.extend(ctx.lib.playlist(pl).and_then(|p| p.entries.get(idx)).and_then(|x| x.track))
+                }
+            }
         }
-        queue_actions(act, &scopes, playlist)
+        ids
+    }
+
+    /// A click on the selection-bar button at `r`: Add to playlist opens the playlists (and "New playlist…") at the button; the
+    /// rest act at once.
+    pub(crate) fn sel_bar_action(&mut self, a: SelAction, r: crate::gfx::RectF, ctx: &super::LibCtx<'_>, out: &mut Vec<Action>) {
+        if a == SelAction::AddToPlaylist {
+            let items = super::menus::selection_playlists(ctx);
+            self.open_menu_at(items, r.x, r.y, Some(0));
+            return;
+        }
+        out.push(Action::Lib(LibAction::OnSelection(a, None)));
     }
 }
 
@@ -349,33 +392,16 @@ mod tests {
     }
 
     #[test]
-    fn queue_actions_keep_list_order() {
-        let s = [Scope::Track(1), Scope::Album(2), Scope::Video(3)];
-        assert_eq!(
-            queue_actions(SelAction::Play, &s, None),
-            [
-                LibAction::Play(Scope::Track(1), Enqueue::Now),
-                LibAction::Play(Scope::Album(2), Enqueue::Append),
-                LibAction::Play(Scope::Video(3), Enqueue::Append),
-            ]
-        );
-        // Each "next" goes right after what plays, so the last goes in first.
-        assert_eq!(
-            queue_actions(SelAction::PlayNext, &s, None),
-            [
-                LibAction::Play(Scope::Video(3), Enqueue::Next),
-                LibAction::Play(Scope::Album(2), Enqueue::Next),
-                LibAction::Play(Scope::Track(1), Enqueue::Next),
-            ]
-        );
-        assert_eq!(queue_actions(SelAction::AddToQueue, &s, None).len(), 3);
-        assert_eq!(
-            queue_actions(SelAction::AddToPlaylist, &s[..2], Some(9)),
-            [LibAction::AddToPlaylist(9, Scope::Track(1)), LibAction::AddToPlaylist(9, Scope::Album(2))]
-        );
-        assert!(queue_actions(SelAction::AddToPlaylist, &s, None).is_empty());
-        assert!(queue_actions(SelAction::Remove, &s, None).is_empty());
-        assert!(queue_actions(SelAction::Play, &[], None).is_empty());
+    fn queue_actions_act_on_the_whole_selection_at_once() {
+        let sel = Scope::Selection;
+        assert_eq!(queue_action(SelAction::Play, None), Some(LibAction::Play(sel, Enqueue::Now)));
+        assert_eq!(queue_action(SelAction::PlayNext, None), Some(LibAction::Play(sel, Enqueue::Next)));
+        assert_eq!(queue_action(SelAction::AddToQueue, None), Some(LibAction::Play(sel, Enqueue::Append)));
+        assert_eq!(queue_action(SelAction::AddToPlaylist, Some(9)), Some(LibAction::AddToPlaylist(9, sel)));
+        // No playlist: the name prompt for a new one, filled from the selection.
+        assert_eq!(queue_action(SelAction::AddToPlaylist, None), Some(LibAction::NewPlaylistFrom(sel)));
+        assert_eq!(queue_action(SelAction::Remove, None), None);
+        assert_eq!(queue_action(SelAction::Clear, None), None);
     }
 
     #[test]

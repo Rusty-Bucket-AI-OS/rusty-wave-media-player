@@ -265,6 +265,14 @@ impl Ui {
         let lib = ctx.lib;
         match hit {
             LibHit::None | LibHit::Menu(..) | LibHit::Scrim => None,
+            LibHit::SelBar(i) => self.lib.sel_btns.get(i).and_then(|(a, _)| match a {
+                crate::lib_ui::SelAction::Play => tip("Play the selected items now, in list order.", ""),
+                crate::lib_ui::SelAction::PlayNext => tip("Play the selected items after the one playing.", ""),
+                crate::lib_ui::SelAction::AddToQueue => tip("Add the selected items to the end of the queue.", ""),
+                crate::lib_ui::SelAction::AddToPlaylist => tip("Add the selected items to a playlist, or start a new one.", ""),
+                crate::lib_ui::SelAction::Remove => tip("Take the selected items out of this list (your files stay).", ""),
+                crate::lib_ui::SelAction::Clear => tip("Clear the selection.", "Esc"),
+            }),
             LibHit::DrawerBtn => tip("Open the menu: the views, folders and settings.", ""),
             LibHit::Rail(v) => view_text(v),
             LibHit::RailToggle => tip(
@@ -455,6 +463,7 @@ impl Ui {
         let ent = |ui: &Ui, i: usize| ui.lib.visible.iter().find(|(e, _)| *e == i).map(|(_, r)| *r);
         match hit {
             LibHit::None | LibHit::Menu(..) | LibHit::Scrim => None,
+            LibHit::SelBar(i) => self.lib.sel_btns.get(i).map(|(_, r)| *r),
             LibHit::DrawerBtn => g.menu_btn,
             LibHit::Rail(v) => g.nav.iter().find(|(x, _)| *x == v).map(|x| x.1),
             LibHit::RailToggle => g.rail_toggle,

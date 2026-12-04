@@ -2435,9 +2435,87 @@ fn the_right_click_menu_and_its_actions_cover_the_whole_selection() {
         video: None,
         resume: crate::lib_ui::no_resume(),
     };
-    let acts = r.ui.selection_lib_actions(SelAction::AddToQueue, None, &ctx);
-    let want: Vec<LibAction> = ids.iter().map(|id| LibAction::Play(Scope::Track(*id), Enqueue::Append)).collect();
-    assert_eq!(acts, want);
-    assert!(r.ui.selection_lib_actions(SelAction::Clear, None, &ctx).is_empty());
+    // The whole selection goes as one action, and its tracks are the picked ones in list order.
+    let acts = r.ui.selection_actions(SelAction::AddToQueue, None, &ctx);
+    assert_eq!(acts, [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Append))]);
+    assert_eq!(r.ui.scope_tracks(Scope::Selection, &ctx, &r.m), ids);
+    assert!(r.ui.selection_actions(SelAction::Clear, None, &ctx).is_empty());
     assert!(r.ui.lib.multi.is_empty());
+}
+
+/// Click the selection-bar button for `a` (as drawn in a fresh frame).
+fn click_sel_btn(r: &mut Rig, a: SelAction) -> Vec<Action> {
+    r.draw();
+    let rect = r.ui.lib.sel_btns.iter().find(|(x, _)| *x == a).map(|(_, rc)| *rc).expect("button drawn");
+    let (x, y) = center(rect);
+    r.click(x, y)
+}
+
+#[test]
+fn the_selection_bar_shows_the_count_and_its_buttons_act() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    r.draw();
+    assert!(r.ui.lib.sel_btns.is_empty(), "no bar without picks");
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    r.draw();
+    let shown: Vec<SelAction> = r.ui.lib.sel_btns.iter().map(|(a, _)| *a).collect();
+    assert_eq!(shown, selection::bar_actions(View::Tracks, None));
+    assert_eq!(click_sel_btn(&mut r, SelAction::Play), [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Now))]);
+    assert_eq!(
+        click_sel_btn(&mut r, SelAction::PlayNext),
+        [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Next))]
+    );
+    // Add to playlist opens "New playlist…" and the saved playlists; New asks for the name with the selection as its tracks.
+    assert!(click_sel_btn(&mut r, SelAction::AddToPlaylist).is_empty());
+    assert!(r.ui.menu_open());
+    assert_eq!(r.ui.menu[0].items[0].label, "New playlist\u{2026}");
+    let (x, y) = center(r.ui.menu[0].rows[0]);
+    assert_eq!(r.click(x, y), [Action::Lib(LibAction::NewPlaylistFrom(Scope::Selection))]);
+    // Clear empties the selection and the bar goes away.
+    assert!(click_sel_btn(&mut r, SelAction::Clear).is_empty());
+    assert!(r.ui.lib.multi.is_empty());
+    r.draw();
+    assert!(r.ui.lib.sel_btns.is_empty());
+}
+
+#[test]
+fn remove_takes_picked_rows_out_of_the_queue_and_clears() {
+    let mut r = Rig::new();
+    r.m = playing_model(&r.lib);
+    r.ui.show_view(View::Queue);
+    r.draw();
+    assert!(r.ents().len() >= 2);
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    let want: Vec<Action> = r
+        .ents()
+        .iter()
+        .map(|e| match e.kind {
+            EntKind::Queue(q) => Action::RemoveItem(q),
+            k => panic!("{k:?}"),
+        })
+        .collect();
+    assert_eq!(click_sel_btn(&mut r, SelAction::Remove), want);
+    assert!(r.ui.lib.multi.is_empty());
+}
+
+#[test]
+fn remove_in_favorites_unhearts_and_tracks_offers_no_remove() {
+    let mut r = Rig::new();
+    let first = r.lib.albums()[0].tracks[0];
+    r.lib.toggle_favorite(first);
+    r.ui.show_view(View::Favorites);
+    r.draw();
+    let pos = r.ents().iter().position(|e| matches!(e.kind, EntKind::Track { id, .. } if id == first)).expect("listed");
+    r.ui.lib.multi.toggle(pos);
+    let ctx = LibCtx {
+        lib: &r.lib,
+        now_art: None,
+        scan: None,
+        viz: None,
+        video: None,
+        resume: crate::lib_ui::no_resume(),
+    };
+    assert_eq!(r.ui.selection_actions(SelAction::Remove, None, &ctx), [Action::Lib(LibAction::ToggleFavorite(first))]);
+    assert!(!selection::removable(View::Tracks, None));
 }

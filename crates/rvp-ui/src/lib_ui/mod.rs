@@ -107,6 +107,8 @@ pub enum Scope {
     List,
     /// The queue (to save it as a playlist).
     Queue,
+    /// The multi-selected items of the list on screen, in list order (albums, artists and playlists give all their tracks).
+    Selection,
 }
 
 /// What to do with the tracks of a [`Scope`].
@@ -279,6 +281,8 @@ pub enum LibHit {
     /// Nothing that does anything.
     #[default]
     None,
+    /// A button of the selection bar (index into the buttons as drawn last).
+    SelBar(usize),
     /// A rail entry.
     Rail(View),
     /// The button that collapses the rail to icons, or expands it.
@@ -453,6 +457,8 @@ pub struct LibUi {
     pub(crate) hero: Vec<(u8, RectF, String)>,
     /// The buttons of the empty-view message as drawn last: id, rectangle, label.
     pub(crate) msg_btns: Vec<(u8, RectF, String)>,
+    /// The selection bar's buttons as drawn last: action and rectangle (empty when nothing is picked).
+    pub(crate) sel_btns: Vec<(selection::SelAction, RectF)>,
 }
 
 impl Default for LibUi {
@@ -501,6 +507,7 @@ impl Default for LibUi {
             visible: Vec::new(),
             hero: Vec::new(),
             msg_btns: Vec::new(),
+            sel_btns: Vec::new(),
             dim: Vec::new(),
         }
     }
