@@ -3,10 +3,10 @@
 //! The player writes decoded samples into the ring from the UI thread; the device callback takes them out. `queued_frames` is what is
 //! in the ring and `output_latency_us` is the device's own delay (what `cpal` predicts between the callback and the sound leaving),
 //! which together are what the player needs to keep video in step with what is heard.
+use crate::audio_watch::{StreamWatch, Verdict};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rvp_core::{AudioParams, Timestamp};
-use crate::audio_watch::{StreamWatch, Verdict};
 use rvp_host::{AudioIssue, AudioSink, HostError, retry_delay_us};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

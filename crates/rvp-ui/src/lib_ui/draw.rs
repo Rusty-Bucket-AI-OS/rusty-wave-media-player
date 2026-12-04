@@ -58,6 +58,16 @@ pub(crate) fn long_duration(us: i64) -> String {
     }
 }
 
+/// "24 songs · 1 h 32 min" for the top of a queue or a playlist: the count and the sum of the lengths that are known, with a "+" when
+/// some are not (and only the count when none is).
+pub(crate) fn count_and_time(n: usize, known_us: i64, unknown: usize) -> String {
+    let count = plural(n, "song", "songs");
+    if n == 0 || (known_us <= 0 && unknown > 0) {
+        return count;
+    }
+    alloc::format!("{count} \u{b7} {}{}", long_duration(known_us), if unknown > 0 { "+" } else { "" })
+}
+
 pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     alloc::format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -668,7 +678,8 @@ impl Ui {
                     )
                 }),
                 Detail::Playlist(id) => lib.playlist(id).map_or(("Playlist".into(), String::new()), |p| {
-                    (p.name.clone(), plural(p.entries.len(), "track", "tracks"))
+                    let (known, unknown) = lib.playlist_duration(p);
+                    (p.name.clone(), count_and_time(p.entries.len(), known, unknown))
                 }),
             };
         }
@@ -712,17 +723,14 @@ impl Ui {
             ),
             View::Playlists => ("Playlists".into(), plural(lib.playlists().len(), "playlist", "playlists")),
             View::Queue => {
-                let total: i64 = model.playlist.iter().map(|e| e.duration_us).sum();
+                let total: i64 = model.playlist.iter().map(|e| e.duration_us.max(0)).sum();
+                let unknown = model.playlist.iter().filter(|e| e.duration_us <= 0).count();
                 (
                     "Queue".into(),
                     if model.playlist.is_empty() {
                         "Nothing queued".into()
                     } else {
-                        alloc::format!(
-                            "{} \u{b7} {}",
-                            plural(model.playlist.len(), "track", "tracks"),
-                            long_duration(total)
-                        )
+                        count_and_time(model.playlist.len(), total, unknown)
                     },
                 )
             }

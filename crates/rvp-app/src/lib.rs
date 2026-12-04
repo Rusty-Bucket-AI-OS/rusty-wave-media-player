@@ -1475,7 +1475,10 @@ impl App {
         m.prev_label = if pos > PREV_RESTART_US || self.playlist.len() <= 1 {
             None
         } else {
-            self.playlist.peek_prev().filter(|&id| Some(id) != self.playlist.current_id()).map(|id| self.item_label(id))
+            self.playlist
+                .peek_prev()
+                .filter(|&id| Some(id) != self.playlist.current_id())
+                .map(|id| self.item_label(id))
         };
         if let Some(s) = &self.session {
             m.title = self.title.clone();
