@@ -1,10 +1,12 @@
 //! A random-access [`Source`] over a local file or an http(s) URL.
 //!
-//! A queue or library id that starts with `http://` or `https://` opens an [`HttpSource`] (range reads, read-ahead,
-//! reconnect); anything else is a path. The id reached the queue because the user added it, so the URL counts as
-//! typed ([`Access::Typed`]): a NAS or dev server on the local network may be opened; redirects still must be public.
+//! A queue or library id that starts with `http://` or `https://` opens an [`AsyncHttpSource`]: a worker thread does the
+//! connecting, the range reads and the reconnects, so a slow server never blocks the window (reads are `Pending` until
+//! the data is there). Anything else is a path. The id reached the queue because the user added it, so the URL counts
+//! as typed ([`Access::Typed`]): a NAS or dev server on the local network may be opened; redirects must be public.
 use rvp_host::{HostError, Source};
-use rvp_netsource::{Access, HttpSource};
+use rvp_netsource::Access;
+use rvp_netsource::worker::AsyncHttpSource;
 use std::io::{Read, Seek, SeekFrom};
 
 /// Whether `id` names a network URL rather than a path.
@@ -15,7 +17,7 @@ pub fn is_url(id: &str) -> bool {
 
 enum Inner {
     File { file: std::fs::File, len: u64, pos: u64 },
-    Http(Box<HttpSource>),
+    Http(Box<AsyncHttpSource>),
 }
 
 /// A file or URL opened for the player.
@@ -25,11 +27,11 @@ pub struct MediaSource {
 }
 
 impl MediaSource {
-    /// Open `id`: a path, or an http(s) URL (blocking: it connects and reads the response head).
+    /// Open `id`: a path, or an http(s) URL (returns at once; a worker connects).
     pub fn open(id: &str) -> Result<Self, HostError> {
         if is_url(id) {
             let ua = rvp_update::user_agent(env!("CARGO_PKG_VERSION"));
-            let src = HttpSource::open(rvp_netsource::agent(&ua), id, Access::Typed)?;
+            let src = AsyncHttpSource::open(rvp_netsource::agent(&ua), id, Access::Typed)?;
             let name = src.name().to_string();
             return Ok(Self { inner: Inner::Http(Box::new(src)), name });
         }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 pub mod playlist;
 pub mod url;
+pub mod worker;
 
 pub use url::{Access, Checked, check, title_from_url};
 
@@ -252,12 +253,9 @@ impl HttpSource {
     }
 }
 
-impl rvp_host::Source for HttpSource {
-    async fn size(&self) -> Option<u64> {
-        self.len
-    }
-
-    async fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, rvp_host::HostError> {
+impl HttpSource {
+    /// Blocking read of up to `buf.len()` bytes at `offset`; `Ok(0)` is end of data.
+    pub fn read_blocking(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, NetError> {
         if self.len.is_some_and(|l| offset >= l) || buf.is_empty() {
             return Ok(0);
         }
@@ -269,6 +267,22 @@ impl rvp_host::Source for HttpSource {
         let n = buf.len().min(self.win.len().saturating_sub(start));
         buf[..n].copy_from_slice(&self.win[start..start + n]);
         Ok(n)
+    }
+
+    /// The total length, if the server said.
+    pub fn content_length(&self) -> Option<u64> {
+        self.len
+    }
+}
+
+/// Blocking: for a worker thread or a test. The player on a UI thread uses [`worker::AsyncHttpSource`].
+impl rvp_host::Source for HttpSource {
+    async fn size(&self) -> Option<u64> {
+        self.len
+    }
+
+    async fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, rvp_host::HostError> {
+        Ok(self.read_blocking(offset, buf)?)
     }
 
     fn name(&self) -> &str {
