@@ -14,6 +14,8 @@ pub const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0];
 /// Something the user asked for. The application applies it to the player.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
+    /// The user closed a dismissable note (its close mark, a click on it, or Esc).
+    NoteDismissed,
     /// Ask the host for a file (picker).
     OpenFile,
     /// Toggle play and pause.

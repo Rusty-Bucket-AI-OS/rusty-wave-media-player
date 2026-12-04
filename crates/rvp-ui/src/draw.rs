@@ -657,6 +657,7 @@ impl Ui {
         let left = until - self.now;
         let a = if self.config.reduce_motion { 1.0 } else { (left as f32 / 300_000.0).clamp(0.0, 1.0) };
         let (lines, r) = self.toast_layout(&text, l);
+        let note = self.toast_note;
         let rad = if lines.len() <= 1 { r.h * 0.5 } else { 18.0 * s };
         fb.shadow_rrect(r, rad, 6.0 * s, 20.0 * s, Rgba::new(5, 2, 15, 160), a);
         fb.fill_rrect(r, rad, Paint::Solid(fade(t::ink_800(), 0.94)), a);
@@ -672,6 +673,20 @@ impl Ui {
                 top + i as f32 * step,
                 ln,
                 t::text_strong(),
+                a,
+                0.0,
+            );
+        }
+        if note {
+            // The close mark, inside the right padding (the whole note is the hit area).
+            self.text(
+                fb,
+                Face::SansMedium,
+                12.0,
+                r.x + r.w - 14.0 * s,
+                top,
+                "\u{00d7}",
+                t::text_muted(),
                 a,
                 0.0,
             );

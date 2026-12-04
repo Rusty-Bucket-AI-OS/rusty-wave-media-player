@@ -181,9 +181,53 @@ fn the_message_is_put_up_again_while_the_output_stays_away() {
     let mut r = Rig::new();
     r.run(800);
     r.host.audio.inject_failure(AudioIssue::from_error("DDJ-REV1", "busy", None), None);
-    r.run(14_000);
+    r.run(130_000);
     let n = r.shown.iter().filter(|t| t.starts_with("Another app is using")).count();
-    assert!(n >= 2, "the note was shown {n} time(s) in 14 s");
+    // Said at once, then at most one reminder a minute: never kept on screen.
+    assert!((2..=3).contains(&n), "the note was shown {n} time(s) in 130 s");
+}
+
+fn esc(r: &mut Rig) {
+    use rvp_host::{InputEvent, Key, Modifiers};
+    r.host.input.0.push_back(InputEvent::KeyDown {
+        key: Key::Escape,
+        mods: Modifiers::default(),
+        repeat: false,
+    });
+    r.app.pump(&mut r.host);
+}
+
+#[test]
+fn a_dismissed_note_stays_gone_for_the_session_while_recovery_goes_on() {
+    if skip() {
+        return;
+    }
+    use rvp_host::AudioSink;
+    let mut r = Rig::new();
+    r.run(800);
+    fail(&mut r, AudioIssue::from_error("DDJ-REV1", "busy", None), 3_000_000);
+    r.run(300);
+    assert!(r.app.ui().toast_text().is_some_and(|t| t.starts_with("Another app is using")), "{:?}", r.toasts);
+    esc(&mut r);
+    assert!(r.app.ui().toast_text().is_none(), "Esc closes the note");
+    let seen = r.shown.len();
+    r.run(6_000);
+    assert!(r.host.audio.issue().is_none(), "the output came back by itself");
+    assert_eq!(r.shown.len(), seen, "no reminder and no 'back' note after a dismissal: {:?}", r.shown);
+    let p = r.pos();
+    r.run(1_000);
+    assert!(r.pos() > p, "playback went on");
+    // A later failure, in the same session: still silent, still recovered.
+    fail(&mut r, AudioIssue::from_error("USB Speakers", "DeviceNotAvailable", None), 2_000_000);
+    r.run(70_000);
+    assert_eq!(r.shown.len(), seen, "no note for a later failure: {:?}", r.shown);
+    assert!(r.host.audio.issue().is_none());
+    // A restart (a new application state) says it again.
+    let mut r2 = Rig::new();
+    r2.run(800);
+    fail(&mut r2, AudioIssue::from_error("DDJ-REV1", "busy", None), 3_000_000);
+    r2.run(300);
+    assert!(r2.shown.iter().any(|t| t.starts_with("Another app is using")), "{:?}", r2.shown);
 }
 
 #[test]

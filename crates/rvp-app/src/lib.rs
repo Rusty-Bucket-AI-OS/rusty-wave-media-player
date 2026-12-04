@@ -135,6 +135,8 @@ pub struct App {
     /// The failure of the audio output that is being shown, and when its note was last put up.
     audio_issue: Option<rvp_host::AudioIssue>,
     audio_issue_at: Timestamp,
+    /// The user dismissed the audio-device note: no audio note or reminder for the rest of this session (memory only, never saved).
+    audio_notes_off: bool,
     /// The echo of the song just skipped, handed to the next session `start` makes.
     skip_throw: Option<rvp_core::echo::Throw>,
     can_quit: bool,
@@ -234,6 +236,7 @@ impl App {
             can_edit_tags: false,
             audio_issue: None,
             audio_issue_at: 0,
+            audio_notes_off: false,
             skip_throw: None,
             can_quit: false,
             force_draw: true,
@@ -530,28 +533,28 @@ impl App {
     where
         H: Host<Video = FrameSink>,
     {
-        const REMIND_US: Timestamp = 4_000_000;
+        // A changed problem is said at once; the same one is repeated at most once a minute, and only after its note has timed out.
+        const REMIND_US: Timestamp = 60_000_000;
         use rvp_host::AudioSink as _;
         host.audio().maintain();
         let issue = host.audio().issue();
         let recovered = host.audio().take_recovered();
-        match (&self.audio_issue, &issue) {
+        let note = match (&self.audio_issue, &issue) {
             (_, Some(new)) => {
                 let changed = self.audio_issue.as_ref() != Some(new);
-                if changed || (self.ui.toast_text().is_none() && now - self.audio_issue_at >= REMIND_US) {
-                    self.ui.show_toast(&new.message(), now);
+                let quiet = self.ui.toast_text().is_none() && now - self.audio_issue_at >= REMIND_US;
+                (changed || quiet).then(|| {
                     self.audio_issue_at = now;
-                }
+                    new.message()
+                })
             }
             (Some(_), None) => {
-                let device = recovered.clone().unwrap_or_default();
-                self.ui.show_toast(&rvp_host::AudioIssue::recovered_message(&device), now);
+                Some(rvp_host::AudioIssue::recovered_message(&recovered.clone().unwrap_or_default()))
             }
-            (None, None) => {
-                if let Some(device) = &recovered {
-                    self.ui.show_toast(&rvp_host::AudioIssue::recovered_message(device), now);
-                }
-            }
+            (None, None) => recovered.as_deref().map(rvp_host::AudioIssue::recovered_message),
+        };
+        if let Some(text) = note.filter(|_| !self.audio_notes_off) {
+            self.ui.show_note(&text, now);
         }
         self.audio_issue = issue;
     }
@@ -1286,6 +1289,7 @@ impl App {
             Action::DialogButton(n) => self.dialog_button(host, n, now),
             Action::DialogToggle(n) => self.dialog_toggle(host, n, now),
             Action::DialogClose => self.dialog_close(host, now),
+            Action::NoteDismissed => self.audio_notes_off = true,
             Action::DialogBack => self.dialog_back(now),
             Action::AudioBack => self.audio_back(now),
             Action::SetEchoSkip(on) => {
@@ -1475,7 +1479,10 @@ impl App {
         m.prev_label = if pos > PREV_RESTART_US || self.playlist.len() <= 1 {
             None
         } else {
-            self.playlist.peek_prev().filter(|&id| Some(id) != self.playlist.current_id()).map(|id| self.item_label(id))
+            self.playlist
+                .peek_prev()
+                .filter(|&id| Some(id) != self.playlist.current_id())
+                .map(|id| self.item_label(id))
         };
         if let Some(s) = &self.session {
             m.title = self.title.clone();

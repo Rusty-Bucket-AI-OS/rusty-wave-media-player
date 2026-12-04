@@ -212,6 +212,8 @@ pub struct Ui {
     pub(crate) menu: Vec<Panel>,
     pub(crate) focus: Option<Btn>,
     pub(crate) toast: Option<(String, i64)>,
+    /// True while the toast up is a dismissable note (it carries a close mark; a click on it or Esc closes it).
+    pub(crate) toast_note: bool,
     pub(crate) last_click: Option<(i64, f32, f32)>,
     pub(crate) wheel_acc: f32,
     pub(crate) drag_over: bool,
@@ -274,6 +276,7 @@ impl Ui {
             menu: Vec::new(),
             focus: None,
             toast: None,
+            toast_note: false,
             last_click: None,
             wheel_acc: 0.0,
             drag_over: false,
@@ -337,7 +340,39 @@ impl Ui {
     /// Show a short message at the top of the picture.
     pub fn show_toast(&mut self, text: &str, now_us: i64) {
         self.toast = Some((text.into(), now_us + TOAST_US));
+        self.toast_note = false;
         self.dirty = true;
+    }
+
+    /// Show a dismissable note: a toast with a close mark that times out like any other. A click on it or Esc while it is up closes it
+    /// and yields [`Action::NoteDismissed`].
+    pub fn show_note(&mut self, text: &str, now_us: i64) {
+        self.show_toast(text, now_us);
+        self.toast_note = true;
+    }
+
+    /// A click on the note or Esc while it is up: close it and report the dismissal (None if the event is not one).
+    fn note_event(&mut self, ev: &InputEvent, model: &UiModel) -> Option<Vec<Action>> {
+        if !self.toast_note || self.toast.is_none() {
+            return None;
+        }
+        let hit = match ev {
+            InputEvent::KeyDown { key: Key::Escape, .. } => true,
+            InputEvent::PointerDown { x, y, .. } => {
+                let l = self.layout(model);
+                let text = self.toast.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+                let (_, r) = self.toast_layout(&text, &l);
+                r.contains(*x, *y)
+            }
+            _ => false,
+        };
+        if !hit {
+            return None;
+        }
+        self.toast = None;
+        self.toast_note = false;
+        self.dirty = true;
+        Some(alloc::vec![Action::NoteDismissed])
     }
 
     /// The message of the toast that is up, if any (tests wait for it to go before they compare a picture).
@@ -667,6 +702,7 @@ impl Ui {
         if let Some((_, until)) = &self.toast {
             if now_us >= *until {
                 self.toast = None;
+                self.toast_note = false;
                 redraw = true;
             }
         }
@@ -770,6 +806,9 @@ impl Ui {
             return self.audio_panel_event(ev, now_us, model);
         }
         self.now = now_us;
+        if let Some(out) = self.note_event(ev, model) {
+            return out;
+        }
         let mut out = Vec::new();
         self.dirty = true;
         match ev {
@@ -1317,6 +1356,32 @@ mod tests {
         ));
         out.extend(ui.handle(&InputEvent::PointerUp { x, y, button: PointerButton::Primary }, t + 2_000, m));
         out
+    }
+
+    #[test]
+    fn a_note_is_dismissed_by_a_click_on_it_or_esc_and_times_out_like_a_toast() {
+        let m = media();
+        let down = |x, y| InputEvent::PointerDown { x, y, button: PointerButton::Primary };
+        // A click on the note (its close mark sits inside it) dismisses it.
+        let mut ui = Ui::default();
+        ui.show_note("Speakers went away", 1_000);
+        let l = ui.layout(&m);
+        let (_, r) = ui.toast_layout("Speakers went away", &l);
+        assert_eq!(ui.handle(&down(r.x + r.w - 10.0, r.cy()), 2_000, &m), alloc::vec![Action::NoteDismissed]);
+        assert!(ui.toast_text().is_none());
+        // Esc dismisses it.
+        ui.show_note("Speakers went away", 3_000);
+        let esc = InputEvent::KeyDown { key: Key::Escape, mods: Modifiers::default(), repeat: false };
+        assert_eq!(ui.handle(&esc, 4_000, &m), alloc::vec![Action::NoteDismissed]);
+        // A click elsewhere does not, and a plain toast is never a note.
+        ui.show_note("Speakers went away", 5_000);
+        assert!(!ui.handle(&down(r.x - 5.0, r.y + r.h + 40.0), 6_000, &m).contains(&Action::NoteDismissed));
+        ui.show_toast("Paused", 7_000);
+        assert!(!ui.handle(&esc, 8_000, &m).contains(&Action::NoteDismissed));
+        // Not sticky: it goes when its time is up.
+        ui.show_note("Speakers went away", 10_000);
+        ui.update(10_000 + TOAST_US, &m);
+        assert!(ui.toast_text().is_none());
     }
 
     #[test]
