@@ -1,5 +1,5 @@
 //! The tool and resource tables and their argument checking. Arguments are validated here, before the player sees
-//! them; a bad argument is a protocol error (-32602), a player refusal is a tool result with `isError: true`.
+//! them; see [`call`] for which failures are protocol errors and which are tool results with `isError: true`.
 
 use serde_json::{Value, json};
 
@@ -114,11 +114,13 @@ fn ok_text(v: Value) -> Value {
     r
 }
 
-fn tool_error(e: &PlayerError) -> Value {
-    json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true})
+fn tool_error(msg: &str) -> Value {
+    json!({"content": [{"type": "text", "text": msg}], "isError": true})
 }
 
-/// `tools/call`: validate, run, wrap.
+/// `tools/call`. Per the 2026-07-28 tools page: an unknown tool or a malformed request (no `name`, `arguments` not an
+/// object) is a protocol error (-32602); a bad argument value or a player refusal is a tool result with
+/// `isError: true`, so the model can correct itself.
 pub(crate) fn call<P: Player>(p: &mut P, params: &Value) -> Result<Value, RpcErr> {
     let name = params.get("name").and_then(Value::as_str).ok_or_else(|| bad("`name` must be a string"))?;
     let empty = json!({});
@@ -126,6 +128,17 @@ pub(crate) fn call<P: Player>(p: &mut P, params: &Value) -> Result<Value, RpcErr
     if !args.is_object() {
         return Err(bad("`arguments` must be an object"));
     }
+    if !list().iter().any(|t| t["name"] == name) {
+        return Err(bad(format!("Unknown tool: {name}")));
+    }
+    Ok(match run(p, name, args) {
+        Ok(Ok(v)) => ok_text(v),
+        Ok(Err(e)) => tool_error(&e.to_string()),
+        Err((_, m, _)) => tool_error(&format!("invalid arguments: {m}")),
+    })
+}
+
+fn run<P: Player>(p: &mut P, name: &str, args: &Value) -> Result<Result<Value, PlayerError>, RpcErr> {
     let done = |r: Result<(), PlayerError>| r.map(|()| Value::Null);
     let out: Result<Value, PlayerError> = match name {
         "play" => done(p.play()),
@@ -200,12 +213,9 @@ pub(crate) fn call<P: Player>(p: &mut P, params: &Value) -> Result<Value, RpcErr
             let v = args.get("value").cloned().ok_or_else(|| bad("`value` is required"))?;
             done(p.set_setting(&key, v))
         }
-        _ => return Err(bad(format!("unknown tool: {name}"))),
+        _ => return Err(bad(format!("Unknown tool: {name}"))),
     };
-    Ok(match out {
-        Ok(v) => ok_text(v),
-        Err(e) => tool_error(&e),
-    })
+    Ok(out)
 }
 
 const RESOURCES: &[(&str, &str, &str)] = &[

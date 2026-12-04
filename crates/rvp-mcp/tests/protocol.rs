@@ -164,7 +164,9 @@ fn tool_names_are_unique_and_schemas_are_objects() {
 #[test]
 fn tools_call_drives_the_player() {
     let mut s = server();
-    assert_eq!(call(&mut s, "play", json!({}))["result"]["isError"], false);
+    let r = call(&mut s, "play", json!({}));
+    assert_eq!(r["result"]["isError"], false);
+    assert_eq!(r["result"]["resultType"], "complete");
     call(&mut s, "seek", json!({"seconds": 42.5}));
     call(&mut s, "volume", json!({"level": 0.25}));
     call(&mut s, "repeat", json!({"mode": "one"}));
@@ -198,10 +200,20 @@ fn player_refusals_are_tool_errors_not_protocol_errors() {
 }
 
 #[test]
-fn bad_arguments_are_invalid_params() {
+fn unknown_tool_and_malformed_call_are_invalid_params() {
+    let mut s = server();
+    for (name, args) in [("nope", json!({})), ("play", json!([1])), ("play", json!("x"))] {
+        assert_eq!(call(&mut s, name, args.clone())["error"]["code"], code::INVALID_PARAMS, "{name} {args}");
+    }
+    let r = send(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"arguments":{{}},{META}}}}}"#));
+    assert_eq!(r["error"]["code"], code::INVALID_PARAMS);
+    assert!(s.player().log.is_empty());
+}
+
+#[test]
+fn bad_argument_values_are_tool_errors() {
     let mut s = server();
     for (name, args) in [
-        ("nope", json!({})),
         ("seek", json!({"seconds": -1})),
         ("seek", json!({"seconds": "10"})),
         ("volume", json!({"level": 1.5})),
@@ -215,10 +227,10 @@ fn bad_arguments_are_invalid_params() {
         ("playlist_create", json!({"name": "  "})),
         ("settings_get", json!({"key": "library_roots"})),
         ("settings_set", json!({"key": "gapless"})),
-        ("play", json!([1])),
     ] {
         let r = call(&mut s, name, args.clone());
-        assert_eq!(r["error"]["code"], code::INVALID_PARAMS, "{name} {args}");
+        assert_eq!(r["result"]["isError"], true, "{name} {args}");
+        assert!(r["result"]["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("invalid arguments:")));
     }
     assert!(s.player().log.is_empty(), "no bad call reached the player");
 }
@@ -231,7 +243,7 @@ fn malformed_messages() {
     assert_eq!(send(&mut s, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)["error"]["code"], code::INVALID_REQUEST);
     let r = send(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"bogus","params":{{{META}}}}}"#));
     assert_eq!(r["error"]["code"], code::METHOD_NOT_FOUND);
-    assert_eq!(send(&mut s, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#)["result"], json!({}));
+    assert_eq!(send(&mut s, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#)["result"], json!({"resultType": "complete"}));
     // A response from the client is ignored.
     assert!(s.handle_line(r#"{"jsonrpc":"2.0","id":5,"result":{}}"#).is_none());
 }

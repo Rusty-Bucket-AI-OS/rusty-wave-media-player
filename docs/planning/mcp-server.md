@@ -34,10 +34,12 @@ Rusty Wave is **dual-era**: most MCP clients in use today still send `initialize
 | A request with neither | -32022 with the supported list. |
 | `server/discover` | `{resultType: "complete", supportedVersions, capabilities, _meta: {serverInfo}, instructions}`. |
 
-Not verified, to check before release *(verify)*: the 2026-07-28 shapes of `tools/list`, `tools/call` and
-`resources/*` results (the core uses the long-standing `{tools}`, `{content, isError, structuredContent}` and
-`{contents}` shapes, and adds `resultType` only on `server/discover`), and whether modern results need
-`resultType` on every method. The spec's `schema.ts` for 2026-07-28 is the reference.
+Also checked on the [tools page](https://modelcontextprotocol.io/specification/2026-07-28/server/tools.md):
+`tools/list` returns `{resultType: "complete", tools: [{name, description, inputSchema}]}`; `tools/call` returns
+`{resultType: "complete", content: [{type: "text", text}], isError, structuredContent?}`. The core adds
+`resultType: "complete"` to every result except `initialize` (legacy clients ignore it). Not yet checked
+*(verify)*: the `resources/list` and `resources/read` pages, pagination (`cursor`, `nextCursor`) and caching hints
+(`ttlMs`, `cacheScope`), which the core does not send. The spec's `schema.ts` for 2026-07-28 is the reference.
 
 ## 3. Transports
 
@@ -57,7 +59,7 @@ Not verified, to check before release *(verify)*: the 2026-07-28 shapes of `tool
 
 ## 4. Tools
 
-All arguments are validated in `rvp-mcp` before the player sees them; seconds are numbers, volume is 0..=1.
+All arguments are validated in `rvp-mcp` before the player sees them (a bad value never reaches the player); seconds are numbers, volume is 0..=1.
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
@@ -96,8 +98,9 @@ come with the socket bridge.
 | Not JSON | -32700 |
 | Not a JSON-RPC 2.0 request object | -32600 |
 | Unknown method | -32601 |
-| Unknown tool, missing or out-of-range argument, unknown resource | -32602 |
+| Unknown tool, `tools/call` without `name` or with non-object `arguments`, unknown resource | -32602 |
 | Version missing or unsupported (no legacy session) | -32022 with `supported` and `requested` |
+| A missing, wrong-type or out-of-range argument | Tool result with `isError: true`, text `invalid arguments: ...` (the spec's "tool execution error", so the model can fix it) |
 | The player refuses (not found, nothing loaded) | Tool result with `isError: true` and the reason as text, so the agent can retry |
 
 Notifications and responses from the client get no reply.
@@ -128,5 +131,7 @@ Left:
 2. The control socket (Unix and Windows) and the `--mcp` bridge that attaches or starts headless.
 3. Settings allowlist names checked against the host's real preferences.
 4. Resource subscriptions; optional streamable HTTP.
-5. Verify the 2026-07-28 result shapes against `schema.ts` (section 2).
-6. User docs (how to add Rusty Wave to an MCP client) once `--mcp` ships.
+5. Verify the resources shapes against `schema.ts` (section 2).
+6. Rate limiting of tool calls (the tools page says servers MUST rate limit): a per-connection token bucket in the
+   bridge.
+7. User docs (how to add Rusty Wave to an MCP client) once `--mcp` ships.

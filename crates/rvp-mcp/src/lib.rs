@@ -88,8 +88,16 @@ impl<P: Player> Server<P> {
             return None;
         };
         Some(match self.dispatch(method, &params) {
-            Ok(result) => serde_json::to_string(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
-                .unwrap_or_default(),
+            Ok(mut result) => {
+                // 2026-07-28 results carry `resultType`; legacy clients ignore the extra field. `initialize` is
+                // legacy-only, so it keeps its exact legacy shape.
+                if method != "initialize"
+                    && let Some(o) = result.as_object_mut()
+                {
+                    o.entry("resultType").or_insert_with(|| json!("complete"));
+                }
+                serde_json::to_string(&json!({"jsonrpc": "2.0", "id": id, "result": result})).unwrap_or_default()
+            }
             Err((c, m, data)) => error(id, c, &m, data),
         })
     }
