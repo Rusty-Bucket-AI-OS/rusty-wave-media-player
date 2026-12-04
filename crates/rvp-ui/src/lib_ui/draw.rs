@@ -1047,6 +1047,9 @@ impl Ui {
                         let screen = RectF::new(body.x + r.x, y + (r.y - row.y), r.w, r.h);
                         self.lib.visible.push((ei, screen));
                         animated |= self.draw_ent(fb, &rows, ei, screen, g, model, ctx);
+                        if self.lib.multi.contains(ei) {
+                            self.picked_overlay(fb, screen);
+                        }
                     }
                 }
             }
@@ -1733,6 +1736,14 @@ impl Ui {
             fb.fill_rrect(r, r.h * 0.5, Paint::Solid(fade(t::white(), 0.10)), a);
         }
         self.icon(fb, Icon::Heart, r.cx(), r.cy(), 17.0, col, a, on);
+    }
+
+    /// A multi-selected entity: a violet tint and edge over the row or cover, so it reads apart from hover (a lighter row),
+    /// keyboard focus (the focus ring) and now playing (the bar at the left edge).
+    fn picked_overlay(&mut self, fb: &mut FrameBuffer, r: RectF) {
+        let s = self.scale;
+        fb.fill_rrect(r, 10.0 * s, Paint::Solid(fade(t::violet_500(), 0.18)), 1.0);
+        fb.stroke_rrect(r, 10.0 * s, 2.0 * s, t::violet_400(), 1.0);
     }
 
     fn row_background(&mut self, fb: &mut FrameBuffer, r: RectF, hover: bool, selected: bool, kb: bool) {

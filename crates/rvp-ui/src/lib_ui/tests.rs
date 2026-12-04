@@ -2381,3 +2381,28 @@ fn the_rail_glides_with_motion_and_the_toggle_has_a_tooltip() {
     let tip = r.ui.lib_tip_text(crate::lib_ui::LibHit::RailToggle, &r.m, &ctx).unwrap();
     assert!(tip.0.contains("Show the side menu in full") && tip.1 == "Ctrl+B", "{tip:?}");
 }
+
+#[test]
+fn ctrl_a_picks_the_whole_list_esc_clears_and_a_view_change_drops_it() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    let n = r.ents().len();
+    assert!(n > 1);
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    r.key_mod(Key::Char('a'), ctrl);
+    assert_eq!(r.ui.lib.multi.len(), n);
+    // The picks are drawn (the overlay must not trip the renderer) and survive a redraw and a scroll.
+    r.draw();
+    r.handle(InputEvent::Wheel { dx: 0.0, dy: 120.0 });
+    r.draw();
+    assert_eq!(r.ui.lib.multi.len(), n);
+    // Esc clears the picks and stays in the view; the next Esc means what it did before.
+    r.key(Key::Escape);
+    assert!(r.ui.lib.multi.is_empty());
+    assert_eq!(r.ui.lib_state().view(), View::Tracks);
+    r.key_mod(Key::Char('a'), ctrl);
+    assert_eq!(r.ui.lib.multi.len(), n);
+    r.ui.show_view(View::Queue);
+    r.draw();
+    assert!(r.ui.lib.multi.is_empty());
+}
