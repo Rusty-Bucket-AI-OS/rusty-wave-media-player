@@ -365,3 +365,32 @@ fn a_saved_library_plays_right_after_a_restart_on_a_host_with_path_ids() {
     assert_eq!(r2.app.playlist().len(), 10, "the whole album is queued");
     assert_eq!(r2.app.model().state, MediaState::Playing);
 }
+
+#[test]
+fn the_next_and_previous_tooltips_name_what_the_buttons_will_play() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::new();
+    let files = long_files();
+    r.open(&files);
+    r.act(Action::ToggleShuffle);
+    r.run(500);
+    // Shuffled: whatever "next" names is what pressing it plays.
+    for _ in 0..2 {
+        let label = r.app.model().next_label.clone().expect("something next");
+        r.act(Action::Next);
+        r.run(300);
+        assert_eq!(r.current_name(), label);
+    }
+    // Within the first seconds "previous" names the item before; later it starts this one again.
+    let before = r.app.model().prev_label.clone().expect("a previous item");
+    r.run(3500);
+    assert_eq!(r.app.model().prev_label, None, "past the first seconds: restart");
+    r.act(Action::Prev);
+    r.run(200);
+    assert!(r.pos_ms() < 1500, "restarted");
+    r.act(Action::Prev);
+    r.run(300);
+    assert_eq!(r.current_name(), before);
+}

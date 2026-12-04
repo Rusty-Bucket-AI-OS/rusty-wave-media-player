@@ -88,18 +88,15 @@ pub(crate) fn btn_text(b: Btn, model: &UiModel, library: bool, view: View) -> Op
             tip(if model.fullscreen { "Leave fullscreen." } else { "Play the picture fullscreen." }, "F")
         }
         Btn::Welcome => tip("Choose a file to play, or drop one on this window.", "O"),
-        Btn::Prev => tip(
-            "Start this one again. Pressed within 3 seconds of the start (or at the start), it goes to the previous item.",
-            "P",
-        ),
-        Btn::Next => tip(
-            if model.can_next {
-                "Go to the next item in the queue."
-            } else {
-                "There is no next item in the queue."
-            },
-            "N",
-        ),
+        Btn::Prev => match &model.prev_label {
+            Some(label) => tip(alloc::format!("Previous: {label}"), "P"),
+            None => tip("Restart this one from the beginning.", "P"),
+        },
+        Btn::Next => match (&model.next_label, model.can_next) {
+            (Some(label), true) => tip(alloc::format!("Next: {label}"), "N"),
+            (_, true) => tip("Go to the next item in the queue.", "N"),
+            _ => tip("There is no next item in the queue.", "N"),
+        },
         Btn::Shuffle => tip(
             if model.shuffle {
                 "Shuffle is on: the queue plays in a random order. Click to play in order."
@@ -794,5 +791,30 @@ fn dialog_button_text(label: &str) -> String {
         let mut s = label.trim_end_matches('\u{2026}').to_string();
         s.push('.');
         s
+    }
+}
+
+#[cfg(test)]
+mod transport_label_tests {
+    use super::*;
+
+    #[test]
+    fn next_and_previous_name_what_they_will_play_or_say_restart() {
+        let mut m = UiModel { can_next: true, next_label: Some("Dawn \u{2014} Ada".into()), ..UiModel::default() };
+        m.prev_label = Some("Dusk \u{2014} Bo".into());
+        let text = |b, m: &UiModel| btn_text(b, m, false, View::Albums).unwrap().0;
+        assert_eq!(text(Btn::Next, &m), "Next: Dawn \u{2014} Ada");
+        assert_eq!(text(Btn::Prev, &m), "Previous: Dusk \u{2014} Bo");
+        // Previous starts this one again (past the first seconds, or nothing before it).
+        m.prev_label = None;
+        assert_eq!(text(Btn::Prev, &m), "Restart this one from the beginning.");
+        // Nothing next.
+        m.can_next = false;
+        m.next_label = None;
+        assert_eq!(text(Btn::Next, &m), "There is no next item in the queue.");
+        // The library face's bar says the same.
+        m.next_label = Some("Noon".into());
+        m.can_next = true;
+        assert_eq!(btn_text(Btn::Next, &m, true, View::Albums).unwrap().0, "Next: Noon");
     }
 }

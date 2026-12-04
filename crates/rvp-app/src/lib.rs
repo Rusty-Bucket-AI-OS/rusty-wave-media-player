@@ -556,6 +556,22 @@ impl App {
         self.audio_issue = issue;
     }
 
+    /// How a queue item is named in the transport tooltips: a library track's title and artist, else its title or file name.
+    fn item_label(&self, id: u32) -> String {
+        let Some(item) = self.playlist.get(id) else { return String::new() };
+        if let Some(t) = item.track.and_then(|t| self.lib.lib.track(t)) {
+            return if t.artist.is_empty() {
+                t.display_title().to_string()
+            } else {
+                format!("{} \u{2014} {}", t.display_title(), t.artist)
+            };
+        }
+        if let Some(v) = item.track.and_then(|t| self.lib.lib.video(t)) {
+            return v.display_title().to_string();
+        }
+        item.name.clone()
+    }
+
     /// Replace the session with one playing `source` (playlist item `id`).
     fn start<H>(&mut self, host: &mut H, source: H::Source, id: u32, resume: bool)
     where
@@ -1453,6 +1469,14 @@ impl App {
         };
         m.shuffle = self.playlist.shuffle();
         m.can_next = self.playlist.can_next();
+        m.next_label = self.playlist.peek_user_next().map(|id| self.item_label(id));
+        let pos = self.session.as_ref().map_or(0, |s| s.position_us(now));
+        // The same rule as Action::Prev: past the first seconds, or alone in the queue, it starts this one again.
+        m.prev_label = if pos > PREV_RESTART_US || self.playlist.len() <= 1 {
+            None
+        } else {
+            self.playlist.peek_prev().filter(|&id| Some(id) != self.playlist.current_id()).map(|id| self.item_label(id))
+        };
         if let Some(s) = &self.session {
             m.title = self.title.clone();
             m.duration_us = s.duration_us();

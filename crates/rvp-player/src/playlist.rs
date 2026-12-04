@@ -459,6 +459,31 @@ impl Playlist {
         self.order.get(np).copied()
     }
 
+    /// What [`Playlist::next`] would go to, without moving: the real play order (shuffle, play-next, the wrap of repeat All).
+    pub fn peek_user_next(&self) -> Option<u32> {
+        let Some(p) = self.pos else { return self.order.first().copied() };
+        if p + 1 < self.order.len() {
+            self.order.get(p + 1).copied()
+        } else if self.repeat == Repeat::All {
+            self.wrap_order.as_ref().and_then(|o| o.first().copied()).or_else(|| self.order.first().copied())
+        } else {
+            None
+        }
+    }
+
+    /// What [`Playlist::prev`] would go to, without moving (the current item itself at the very start without repeat All).
+    pub fn peek_prev(&self) -> Option<u32> {
+        let p = self.pos?;
+        let np = if p > 0 {
+            p - 1
+        } else if self.repeat == Repeat::All {
+            self.order.len() - 1
+        } else {
+            0
+        };
+        self.order.get(np).copied()
+    }
+
     /// Whether "next" would go anywhere: an item after the current one, the wrap of repeat All, or the first item when nothing is current.
     pub fn can_next(&self) -> bool {
         match self.pos {
@@ -495,6 +520,37 @@ mod tests {
             p.add(&format!("t{i}"), &format!("src{i}"));
         }
         p
+    }
+
+    #[test]
+    fn the_peeks_name_what_next_and_prev_will_play_with_shuffle_and_play_next() {
+        for (shuffle, repeat) in [
+            (false, Repeat::Off),
+            (true, Repeat::Off),
+            (false, Repeat::All),
+            (true, Repeat::All),
+            (true, Repeat::One),
+        ] {
+            let mut p = list(6);
+            p.set_repeat(repeat);
+            p.set_shuffle(shuffle, 7);
+            assert_eq!(p.peek_user_next(), p.clone().next(), "nothing current");
+            p.next();
+            p.insert_next("queued", "srcq", None);
+            for step in 0..14 {
+                let want_next = p.clone().next();
+                assert_eq!(p.peek_user_next(), want_next, "next {shuffle} {repeat:?} {step}");
+                assert_eq!(p.peek_prev(), p.clone().prev(), "prev {shuffle} {repeat:?} {step}");
+                if p.next().is_none() {
+                    break;
+                }
+            }
+        }
+        // Play-next is what comes next.
+        let mut p = list(4);
+        p.next();
+        let q = p.insert_next("queued", "srcq", None);
+        assert_eq!(p.peek_user_next(), Some(q));
     }
 
     fn names(p: &Playlist) -> Vec<&str> {

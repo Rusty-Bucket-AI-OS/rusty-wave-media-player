@@ -145,6 +145,10 @@ pub struct UiModel {
     pub shuffle: bool,
     /// There is an item to go to with "next" (the button is greyed out when there is none).
     pub can_next: bool,
+    /// What "next" goes to ("Title — Artist"), from the real play order; `None` when there is nothing next.
+    pub next_label: Option<String>,
+    /// What "previous" goes to; `None` when it starts the current item again instead.
+    pub prev_label: Option<String>,
     /// A-B loop start, microseconds.
     pub loop_a: Option<i64>,
     /// A-B loop end, microseconds.
