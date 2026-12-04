@@ -461,7 +461,7 @@ impl App {
         if let Some(first) = first_new {
             if !append || idle {
                 self.lib.auto_mode = true;
-                self.play_item(host, first);
+                self.play_item(host, first, true);
             } else {
                 self.ui.show_toast(&format!("Added {} to the playlist", media.len()), now);
                 self.queued = None; // the end of the list moved: ask again
@@ -485,8 +485,10 @@ impl App {
         self.refresh_model(now);
     }
 
-    /// Start playing playlist item `id`.
-    fn play_item<H>(&mut self, host: &mut H, id: u32)
+    /// Start playing playlist item `id`. `resume` is true only for a direct play (a double-click, Play on one item, an opened file, the
+    /// queue restored at startup): then a saved position is taken up. Next, Back, the queue running on and a removed item pass false
+    /// and start from the beginning.
+    fn play_item<H>(&mut self, host: &mut H, id: u32, resume: bool)
     where
         H: Host<Video = FrameSink>,
         H::Source: 'static,
@@ -501,7 +503,7 @@ impl App {
             Ok(src) => {
                 self.save_resume(host, true);
                 self.playlist.set_current(id);
-                self.start(host, src, id, true);
+                self.start(host, src, id, resume);
             }
             Err(e) => {
                 self.ui.show_toast(
@@ -514,7 +516,7 @@ impl App {
 
     /// Play item `id` because the listener skipped to it (Next, or choosing another track): a song that is playing is thrown into an echo
     /// that fades out under the new one ("Echo out on skip"). Not for a natural end, Back, a seek, a pause or a video.
-    pub(crate) fn play_item_thrown<H>(&mut self, host: &mut H, id: u32)
+    pub(crate) fn play_item_thrown<H>(&mut self, host: &mut H, id: u32, resume: bool)
     where
         H: Host<Video = FrameSink>,
         H::Source: 'static,
@@ -523,7 +525,7 @@ impl App {
         if let Some(t) = &mut self.skip_throw {
             Session::lead_throw(host, t);
         }
-        self.play_item(host, id);
+        self.play_item(host, id, resume);
         self.skip_throw = None;
     }
 
@@ -912,7 +914,7 @@ impl App {
         let ended = self.session.as_ref().is_some_and(|s| s.state() == SessionState::Ended);
         if ended && self.queued.is_none() {
             if let Some(next) = self.playlist.advance() {
-                self.play_item(host, next);
+                self.play_item(host, next, false);
             }
         }
     }
@@ -1093,7 +1095,7 @@ impl App {
             Action::SetSpeed(r) => self.set_speed(r as f64, now),
             Action::ResetSpeed => self.set_speed(1.0, now),
             Action::Next => match self.playlist.next() {
-                Some(id) => self.play_item_thrown(host, id),
+                Some(id) => self.play_item_thrown(host, id, false),
                 None => self.ui.show_toast("That's the end of the playlist.", now),
             },
             Action::Prev => {
@@ -1103,7 +1105,7 @@ impl App {
                         s.seek(0);
                     }
                 } else if let Some(id) = self.playlist.prev() {
-                    self.play_item(host, id);
+                    self.play_item(host, id, false);
                 }
             }
             Action::CycleRepeat => {
@@ -1125,13 +1127,13 @@ impl App {
                 self.requeue();
                 self.ui.show_toast(if on { "Shuffle on" } else { "Shuffle off" }, now);
             }
-            Action::PlayItem(id) => self.play_item_thrown(host, id),
+            Action::PlayItem(id) => self.play_item_thrown(host, id, true),
             Action::RemoveItem(id) => {
                 let was_current = self.playlist.remove(id);
                 self.requeue();
                 if was_current {
                     match self.playlist.current_id() {
-                        Some(next) => self.play_item(host, next),
+                        Some(next) => self.play_item(host, next, false),
                         None => {
                             self.session = None;
                             host.video().clear();

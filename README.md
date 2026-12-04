@@ -77,7 +77,7 @@ cargo xtask web && cargo xtask serve                            # the browser ap
 
 Everything else is in [docs/](docs/README.md): the [keys](docs/reference/keys.md), the [developer guide](docs/reference/development.md) (layout, build and test), the
 [plan and architecture](docs/planning/PLAN.md), the [host interfaces](docs/reference/host-api.md), [packaging and releasing](docs/release/packaging.md) and the
-[1.1 media-server plan](docs/planning/v1.1-media-server.md). Project rules for contributors: [CLAUDE.md](CLAUDE.md).
+[1.1 media-server plan](docs/planning/v1.1-media-server.md). Changes: [CHANGELOG.md](CHANGELOG.md). Project rules for contributors: [CLAUDE.md](CLAUDE.md).
 
 ## License
 

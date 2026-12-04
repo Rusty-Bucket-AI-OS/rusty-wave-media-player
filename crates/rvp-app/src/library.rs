@@ -704,7 +704,7 @@ impl App {
                 // A video starts on the Player face; a song stays where the user is.
                 self.lib.auto_mode = starts_video;
                 self.requeue();
-                self.play_item_thrown(host, pick);
+                self.play_item_thrown(host, pick, true);
                 if how == Enqueue::ShuffleNow {
                     self.ui.show_toast("Shuffling", now);
                 }
@@ -720,7 +720,7 @@ impl App {
                 if idle {
                     if let Some(f) = first {
                         self.lib.auto_mode = false;
-                        self.play_item(host, f);
+                        self.play_item(host, f, true);
                     }
                 } else if items.len() == 1 {
                     self.ui.show_toast(&format!("Playing next: {}", items[0].1), now);
@@ -738,7 +738,7 @@ impl App {
                 if idle {
                     if let Some(f) = first {
                         self.lib.auto_mode = false;
-                        self.play_item(host, f);
+                        self.play_item(host, f, true);
                     }
                 } else {
                     self.ui.show_toast(&format!("Added {} to the queue", items.len()), now);
