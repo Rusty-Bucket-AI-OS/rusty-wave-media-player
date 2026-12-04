@@ -19,9 +19,10 @@ Library keys: `1` Albums, `2` Artists, `3` Tracks, `4` Playlists, `5` Queue, `6`
 `Esc` clears and goes back). Plain arrows, `Home`/`End`, `PageUp`/`PageDown` move through the list or grid, `Enter` plays from the selected row (or
 opens an album, artist or playlist), `Shift+Enter` adds to the queue, `Ctrl+Enter` plays next, `Delete` removes from the queue or a playlist,
 `Alt+Up`/`Alt+Down` move an item, `Ctrl+B` collapses the side menu to icons (and expands it again; also the arrow at its top, or right-click it), `Backspace` or `Esc` go back, `Tab` walks rail, content and bar, the menu key or `Shift+F10` opens the context menu
-of the selection. `Ctrl+A` (`Cmd+A`) picks every item of the list on screen (a violet tint and edge mark picked items); right-click
-one of them for Play, Play next, Add to queue, Add to playlist, Remove (queue, playlists, history, favorites) or Clear selection on all
-of them; `Esc` clears the picks before it goes back. `Ctrl+Left`/`Ctrl+Right` seek and `Ctrl+Up`/`Ctrl+Down` change the volume (`J`/`L` and `M` still work). In the visualizer:
+of the selection. `Ctrl+click` (`Cmd+click`) picks or unpicks an item, `Shift+click` picks a range, `Ctrl+A` (`Cmd+A`) picks every
+item of the list on screen (a violet tint and edge mark picked items). While anything is picked a bar at the foot of the list, and the
+right-click menu of a picked item, offer Play, Play next, Add to queue, Add to playlist (or a new one), Remove (queue, playlists,
+history, favorites; never your files) and Clear on all of them; `Esc` or a plain click clears the picks. `Ctrl+Left`/`Ctrl+Right` seek and `Ctrl+Up`/`Ctrl+Down` change the volume (`J`/`L` and `M` still work). In the visualizer:
 `Left`/`Right` change the effect, `C` the colours, `T` the title, `Enter` turns it on or off, `Shift+V` changes the effect by itself. With the pointer: click a card or row (double click plays),
 the play button on a card, right-click anything for its menu, drag queue rows to reorder, the mouse's back button goes back, the wheel scrolls.
 Add a folder with the button in the rail (`Add folder`), drop one on the page, or open playlist files (`.m3u`, `.m3u8`, `.pls`) to import them.

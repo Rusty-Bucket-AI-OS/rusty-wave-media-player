@@ -222,6 +222,8 @@ pub struct Ui {
     pub(crate) dirty: bool,
     /// True once a key press has been seen; focus rings only show then.
     pub(crate) keyboard_mode: bool,
+    /// The modifier keys last reported held (see [`InputEvent::Modifiers`]).
+    pub(crate) held: rvp_host::Modifiers,
     pub(crate) win_focused: bool,
     pub(crate) media_active: bool,
     pub(crate) key_used: bool,
@@ -283,6 +285,7 @@ impl Ui {
             hover_seek: None,
             dirty: true,
             keyboard_mode: false,
+            held: rvp_host::Modifiers::default(),
             win_focused: true,
             media_active: false,
             key_used: false,
@@ -794,6 +797,7 @@ impl Ui {
                 self.on_key(key, mods, *repeat, now_us, model, &mut out)
             }
             InputEvent::KeyUp { .. } | InputEvent::Paste(_) => {}
+            InputEvent::Modifiers(m) => self.held = *m,
         }
         out
     }

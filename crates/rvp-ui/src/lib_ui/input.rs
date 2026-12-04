@@ -713,6 +713,7 @@ impl Ui {
                 }
             }
             InputEvent::KeyUp { .. } => {}
+            InputEvent::Modifiers(m) => self.held = *m,
         }
         self.expand_selection_actions(&mut out, ctx);
         out
@@ -1053,7 +1054,19 @@ impl Ui {
                     out.push(Action::PlayItem(e.id));
                 }
             }
+            // Ctrl/Cmd+click toggles a pick, Shift+click picks a range; a plain click drops the picks and starts a new range here.
+            LibHit::Ent(i) if self.held.ctrl || self.held.logo => {
+                self.lib.sel = Some(i);
+                self.lib.multi.toggle(i);
+            }
+            LibHit::Ent(i) if self.held.shift => {
+                self.lib.multi.anchor_or(self.lib.sel.unwrap_or(i));
+                self.lib.sel = Some(i);
+                self.lib.multi.range_to(i);
+            }
             LibHit::Ent(i) => {
+                self.lib.multi.clear();
+                self.lib.multi.anchor_or(i);
                 self.lib.sel = Some(i);
                 let double =
                     self.lib.last_click.is_some_and(|(li, t)| li == i && now_us - t <= DOUBLE_CLICK_US);

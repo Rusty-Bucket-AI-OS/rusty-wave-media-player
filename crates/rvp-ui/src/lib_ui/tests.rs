@@ -2519,3 +2519,31 @@ fn remove_in_favorites_unhearts_and_tracks_offers_no_remove() {
     assert_eq!(r.ui.selection_actions(SelAction::Remove, None, &ctx), [Action::Lib(LibAction::ToggleFavorite(first))]);
     assert!(!selection::removable(View::Tracks, None));
 }
+
+#[test]
+fn ctrl_click_toggles_shift_click_ranges_and_a_plain_click_drops_the_picks() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    r.draw();
+    let at = |r: &mut Rig, i: usize| center(r.ent_rect(i));
+    let held = |r: &mut Rig, m: Modifiers| {
+        r.handle(InputEvent::Modifiers(m));
+    };
+    let (x, y) = at(&mut r, 1);
+    r.click(x, y);
+    assert!(r.ui.lib.multi.is_empty(), "a plain click picks nothing");
+    held(&mut r, Modifiers { shift: true, ..Modifiers::default() });
+    let (x, y) = at(&mut r, 4);
+    r.click(x, y);
+    assert_eq!(r.ui.lib.multi.indices().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    held(&mut r, Modifiers { ctrl: true, ..Modifiers::default() });
+    let (x, y) = at(&mut r, 2);
+    assert!(r.click(x, y).is_empty(), "a Ctrl+click never plays");
+    let (x, y) = at(&mut r, 7);
+    r.click(x, y);
+    assert_eq!(r.ui.lib.multi.indices().collect::<Vec<_>>(), [1, 3, 4, 7]);
+    held(&mut r, Modifiers::default());
+    let (x, y) = at(&mut r, 5);
+    r.click(x, y);
+    assert!(r.ui.lib.multi.is_empty());
+}

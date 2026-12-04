@@ -67,6 +67,11 @@ impl Selection {
         self.anchor = Some(a);
     }
 
+    /// Set the anchor of the next Shift range to `i` unless one is set.
+    pub fn anchor_or(&mut self, i: usize) {
+        self.anchor.get_or_insert(i);
+    }
+
     /// Ctrl+A: pick all `n` entities of the view.
     pub fn select_all(&mut self, n: usize) {
         self.picked = (0..n).collect();
