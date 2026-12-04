@@ -363,6 +363,7 @@ impl Ui {
         if self.lib.sel.is_some_and(|i| i >= n) {
             self.lib.sel = if n == 0 { None } else { Some(n - 1) };
         }
+        self.lib.multi.sync(self.lib.view, self.lib.detail, n);
     }
 
     fn max_scroll(&self, g: &Geom) -> f32 {
@@ -676,6 +677,7 @@ impl Ui {
                     self.lib.prompt.is_some() || self.lib.tagform.is_some(),
                 );
                 let sel = self.lib.sel;
+                let picked = self.lib.multi.len();
                 self.lib_key(key, mods, *repeat, now_us, model, ctx, &mut out);
                 self.key_used = out.len() > before
                     || had_menu
@@ -687,6 +689,7 @@ impl Ui {
                     || self.lib.prompt.is_some()
                     || self.lib.tagform.is_some()
                     || sel != self.lib.sel
+                    || picked != self.lib.multi.len()
                     || self.lib.zone == Zone::Search
                     || matches!(key, Key::Escape | Key::Enter)
                     || matches!(key, Key::Other(n) if n == "Backspace" || n == "Tab");
@@ -1379,6 +1382,19 @@ impl Ui {
         // Keys that mean the same everywhere in the library.
         match key {
             Key::Escape if self.lib.drawer => self.lib.drawer = false,
+            // Esc clears a multi-selection first; the next Esc goes back as before.
+            Key::Escape if !self.lib.multi.is_empty() => {
+                self.lib.multi.clear();
+                return;
+            }
+            // Ctrl/Cmd+A selects every entity of the list on screen.
+            Key::Char('a' | 'A') if (mods.ctrl || mods.logo) && !mods.alt && !mods.shift && nav_view => {
+                self.ensure_rows(model, ctx, &g);
+                let n = self.lib.rows.as_ref().map_or(0, |r| r.ents.len());
+                self.lib.multi.select_all(n);
+                self.dirty = true;
+                return;
+            }
             Key::Escape => {
                 if view == View::Visualizer
                     || self.lib.detail.is_some()

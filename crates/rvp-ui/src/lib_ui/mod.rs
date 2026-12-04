@@ -20,6 +20,9 @@ mod geom;
 mod input;
 mod menus;
 pub(crate) mod rows;
+// The selection bar, highlight and click wiring land next; until then the bar and target helpers are used only by tests.
+#[allow(dead_code)]
+pub(crate) mod selection;
 mod snapshot;
 pub(crate) mod tagform;
 
@@ -406,6 +409,8 @@ pub struct LibUi {
     pub(crate) video_sort: VideoSort,
     pub(crate) video_asc: bool,
     pub(crate) sel: Option<usize>,
+    /// The multi-select picks of the view on screen (cleared when the view changes).
+    pub(crate) multi: selection::Selection,
     pub(crate) scroll: f32,
     pub(crate) zone: Zone,
     pub(crate) rail_focus: usize,
@@ -463,6 +468,7 @@ impl Default for LibUi {
             video_sort: VideoSort::Title,
             video_asc: true,
             sel: None,
+            multi: selection::Selection::default(),
             scroll: 0.0,
             zone: Zone::Content,
             rail_focus: 1,
