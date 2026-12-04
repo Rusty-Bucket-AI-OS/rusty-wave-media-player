@@ -200,6 +200,41 @@ pub fn remove_pl_entries(entries: &[(u32, usize)]) -> Vec<LibAction> {
     v.into_iter().map(|(pl, idx)| LibAction::RemoveFromPlaylist(pl, idx as u32)).collect()
 }
 
+impl crate::ui::Ui {
+    /// The library actions that carry out `act` on the multi-selected items of the view on screen (Clear clears and gives none).
+    /// Queue rows and playlist entries take part only in Remove (playlist entries) for now.
+    pub fn selection_lib_actions(
+        &mut self,
+        act: SelAction,
+        playlist: Option<u32>,
+        ctx: &super::LibCtx<'_>,
+    ) -> Vec<LibAction> {
+        if act == SelAction::Clear {
+            self.lib.multi.clear();
+            self.dirty = true;
+            return Vec::new();
+        }
+        let Some(rows) = &self.lib.rows else { return Vec::new() };
+        let t = self.lib.multi.targets(&rows.ents);
+        if act == SelAction::Remove {
+            return remove_pl_entries(&t.pl_entries);
+        }
+        let mut scopes = Vec::new();
+        for e in self.lib.multi.indices().filter_map(|i| rows.ents.get(i)) {
+            let s = match e.kind {
+                EntKind::Track { id, .. } => Some(Scope::Track(id)),
+                EntKind::Video { id, .. } => Some(Scope::Video(id)),
+                EntKind::Album(ai) => ctx.lib.albums().get(ai).map(|a| Scope::Album(a.id)),
+                EntKind::Artist(ai) => ctx.lib.artists().get(ai).map(|a| Scope::Artist(a.id)),
+                EntKind::Playlist(p) => Some(Scope::Playlist(p)),
+                EntKind::Queue(_) | EntKind::PlEntry { .. } => None,
+            };
+            scopes.extend(s);
+        }
+        queue_actions(act, &scopes, playlist)
+    }
+}
+
 /// The selection bar's count label.
 pub fn count_label(n: usize) -> alloc::string::String {
     if n == 1 { alloc::string::String::from("1 selected") } else { alloc::format!("{n} selected") }

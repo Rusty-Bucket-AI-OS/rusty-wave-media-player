@@ -37,6 +37,42 @@ fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
     MenuItem::parent("Add to playlist", sub)
 }
 
+/// The menu of a multi-selection: the selection bar's actions (Remove only where it applies) over every picked item.
+pub(super) fn selection_menu(ui: &Ui, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    use super::selection::{SelAction, bar_actions, count_label};
+    let on = |a: SelAction, pl: Option<u32>| Action::Lib(LibAction::OnSelection(a, pl));
+    let mut v = alloc::vec![];
+    let mut head = MenuItem::act(&count_label(ui.lib.multi.len()), on(SelAction::Clear, None));
+    head.heading = true;
+    head.action = None;
+    v.push(head);
+    for a in bar_actions(ui.lib.view, ui.lib.detail) {
+        v.push(match a {
+            SelAction::Play => item("Play", on(a, None)),
+            SelAction::PlayNext => item("Play next", on(a, None)),
+            SelAction::AddToQueue => item("Add to queue", on(a, None)),
+            SelAction::AddToPlaylist => {
+                let sub: Vec<MenuItem> =
+                    ctx.lib.playlists().iter().take(14).map(|p| item(&p.name, on(a, Some(p.id)))).collect();
+                let mut m = MenuItem::parent("Add to playlist", sub);
+                m.enabled = !ctx.lib.playlists().is_empty();
+                m
+            }
+            SelAction::Remove => {
+                let mut m = item("Remove", on(a, None));
+                m.separator = true;
+                m
+            }
+            SelAction::Clear => {
+                let mut m = hinted("Clear selection", "Esc", on(a, None));
+                m.separator = true;
+                m
+            }
+        });
+    }
+    v
+}
+
 /// The heart entry for a song or video.
 fn favorite(id: u32, ctx: &LibCtx<'_>) -> MenuItem {
     let on = ctx.lib.is_favorite(id);

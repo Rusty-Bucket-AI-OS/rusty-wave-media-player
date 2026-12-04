@@ -20,9 +20,10 @@ mod geom;
 mod input;
 mod menus;
 pub(crate) mod rows;
-// The selection bar, highlight and click wiring land next; until then the bar and target helpers are used only by tests.
+// The selection bar and click wiring land next; until then some helpers are used only by tests.
 #[allow(dead_code)]
 pub(crate) mod selection;
+pub use selection::SelAction;
 mod snapshot;
 pub(crate) mod tagform;
 
@@ -146,6 +147,9 @@ pub enum LibAction {
     Play(Scope, Enqueue),
     /// Append tracks to a saved playlist (id).
     AddToPlaylist(u32, Scope),
+    /// Carry out a selection-bar or selection-menu action on the multi-selected items (the playlist for Add to playlist).
+    /// The application resolves it with [`crate::Ui::selection_lib_actions`].
+    OnSelection(selection::SelAction, Option<u32>),
     /// Ask for a name, then make a new playlist from the tracks.
     NewPlaylistFrom(Scope),
     /// Ask for a name, then make a new empty playlist.

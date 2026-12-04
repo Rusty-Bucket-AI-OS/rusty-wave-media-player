@@ -2406,3 +2406,38 @@ fn ctrl_a_picks_the_whole_list_esc_clears_and_a_view_change_drops_it() {
     r.draw();
     assert!(r.ui.lib.multi.is_empty());
 }
+
+#[test]
+fn the_right_click_menu_and_its_actions_cover_the_whole_selection() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    let ents = r.ents();
+    let ids: Vec<u32> = ents
+        .iter()
+        .map(|e| match e.kind {
+            EntKind::Track { id, .. } => id,
+            k => panic!("{k:?}"),
+        })
+        .collect();
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    let (x, y) = center(r.ent_rect(0));
+    r.right_click(x, y);
+    assert!(r.ui.menu_open());
+    let labels: Vec<String> = r.ui.menu[0].items.iter().map(|m| m.label.clone()).collect();
+    assert_eq!(labels[0], alloc::format!("{} selected", ids.len()));
+    assert!(labels.iter().any(|l| l == "Play next") && labels.iter().any(|l| l == "Clear selection"));
+    assert!(!labels.iter().any(|l| l == "Remove"), "Tracks never removes library files: {labels:?}");
+    let ctx = LibCtx {
+        lib: &r.lib,
+        now_art: None,
+        scan: None,
+        viz: None,
+        video: None,
+        resume: crate::lib_ui::no_resume(),
+    };
+    let acts = r.ui.selection_lib_actions(SelAction::AddToQueue, None, &ctx);
+    let want: Vec<LibAction> = ids.iter().map(|id| LibAction::Play(Scope::Track(*id), Enqueue::Append)).collect();
+    assert_eq!(acts, want);
+    assert!(r.ui.selection_lib_actions(SelAction::Clear, None, &ctx).is_empty());
+    assert!(r.ui.lib.multi.is_empty());
+}
