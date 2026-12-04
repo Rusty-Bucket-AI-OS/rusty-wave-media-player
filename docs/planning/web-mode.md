@@ -3,7 +3,13 @@
 Back to the [docs index](../README.md). Related: [v1.1 media server](v1.1-media-server.md) (shares its network crates and
 the drop-in interface), [streaming services](streaming-services.md) (YouTube, Spotify and the like are out of scope here).
 
-Status: written up 2026-10-11 at the user's request, **not scheduled**. Decisions still open are listed at the end.
+Status: written up 2026-10-11 at the user's request. Decisions still open are listed at the end.
+
+**First slice started 2026-12-03 (branch `feat/url-media`, not merged):** the `rvp-netsource` crate (a seekable HTTP(S)
+`Source` with range reads, read-ahead, reconnect, URL and address checks, size/redirect caps and timeouts; M3U/PLS over
+HTTP) and the desktop host opening `http(s)://` queue and library ids through it. Still to do: "Add URL…" in the
+library and queue menus with Ctrl+U and a URL prompt, the "not secure" note, titles from tags, and moving network opens
+and reads off the UI thread (they block today, up to the timeouts).
 
 ## 1. What it is
 
