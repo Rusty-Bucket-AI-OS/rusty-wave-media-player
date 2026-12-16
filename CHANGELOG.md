@@ -16,6 +16,8 @@ described by their git tags.
 ### Fixed
 
 - The Settings dialog fits a window 600 pixels high on the desktop, with every button it can have.
+- Update check: a newer release that has no file for your platform (a release without a macOS dmg, for example) is no
+  longer announced, as there would be nothing to download.
 
 ## [1.0.0-rc9.3] - 2026-12-16
 

@@ -76,7 +76,7 @@ impl Offer {
 /// The result of looking at the manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checked {
-    /// Nothing newer (the version the manifest names).
+    /// Nothing newer for this install: the version the manifest names, or the running one when that release has no file for this platform.
     UpToDate(Version),
     /// Something newer.
     Newer(Offer),
@@ -98,8 +98,13 @@ pub fn check(cfg: &Config) -> Result<Checked, UpdateError> {
     if latest <= cfg.current {
         return Ok(Checked::UpToDate(latest));
     }
+    let key = cfg.kind.manifest_key();
+    let entry = key.and_then(|k| m.files.get(k));
+    // A release can go out without this platform's file: there is nothing to get, by hand or otherwise, so it is not news here.
+    if key.is_some() && entry.is_none() {
+        return Ok(Checked::UpToDate(cfg.current.clone()));
+    }
     let release = Release { version: latest, released: m.released.clone() };
-    let entry = cfg.kind.manifest_key().and_then(|k| m.files.get(k));
     if let Some(e) = entry {
         crate::apply::fetch_name_ok(&e.name)?;
     }
