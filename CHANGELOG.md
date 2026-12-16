@@ -7,6 +7,12 @@ described by their git tags.
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, Settings, "Audio output" chooses the device Rusty Wave plays on, Bluetooth outputs included, apart from the
+  system's own choice. If that device is unplugged, the sound goes on on the system default and returns when it is
+  plugged in again. The system's volume mixer lists that sound as "cpal-pulseaudio".
+
 ## [1.0.0-rc9.5] - 2026-12-16
 
 The macOS beta is built only when GitHub has a Mac free for it. If this release has no dmg, 1.0.0-rc9.1 stays the newest

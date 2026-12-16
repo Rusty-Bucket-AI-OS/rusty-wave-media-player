@@ -18,6 +18,8 @@ pub mod links;
 pub mod mcp;
 pub mod media;
 pub mod net;
+#[cfg(target_os = "linux")]
+pub mod outputs;
 pub mod services;
 pub mod smoke;
 pub mod source;

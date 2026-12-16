@@ -276,7 +276,8 @@ pub trait OutputDevices {
 | Host | State |
 | --- | --- |
 | Rusty Bucket | Done over App API v0.19 (`device_list`, `device_choose`, `device_chosen`, event 54 `DEVICES_CHANGED`); an older system has no button. |
-| Desktop | Not yet. It opens the system default through `cpal`. On Linux `cpal` uses ALSA, whose list is dozens of raw entries without Bluetooth outputs, so a usable list needs `cpal`'s `pulseaudio` or `pipewire` backend (a new dependency). On Windows `cpal`'s own list would do. |
+| Desktop, Linux | Done (`outputs.rs`). The list is the sound server's, over the PulseAudio interface that PipeWire offers too, read every 2 s by a thread of its own; the choice is kept in `desktop/audio-output`. Only a chosen device is played through the sound server: the system default stays on ALSA. Without a sound server there is no button. |
+| Desktop, Windows and macOS | Not yet. `cpal`'s own device list would do. |
 | Browser | Not yet (`AudioContext.setSinkId`, where the browser has it). |
 
 ## The audio output failing (`AudioSink::issue`, `maintain`, `take_recovered`)
@@ -376,6 +377,7 @@ are what the Rusty Bucket and desktop hosts' smoke output reports where they rep
 
 ## Changes
 
+- 2026-12-16: the Linux desktop offers `OutputDevices` (`cpal` with its `pulseaudio` feature). No trait changed.
 - 2026-12-16: optional `OutputDevices` capability and `Host::outputs`; `output_id` and `output_name` in `settings/app`; the Rusty Bucket adapter uses the device calls of App API v0.19.
 - 2026-10-05: first version (M8).
 - 2026-10-05: `Library` capability, effects for folders and playlist files, storage keys (M10).

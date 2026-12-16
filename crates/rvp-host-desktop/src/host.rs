@@ -317,14 +317,25 @@ pub struct DesktopHost {
     pub writer: crate::writer::DesktopWriter,
     /// Fetching a link for the theme dialog.
     pub net: crate::net::DesktopNet,
+    /// The choice of sound output (not in silent runs).
+    #[cfg(target_os = "linux")]
+    pub outputs: Option<crate::outputs::DesktopOutputs>,
 }
 
 impl DesktopHost {
     /// A host storing under `data_dir`.
     pub fn new(data_dir: PathBuf, silent_audio: bool) -> Self {
+        #[allow(unused_mut)]
+        let mut audio = DesktopAudio::new(silent_audio);
+        #[cfg(target_os = "linux")]
+        let outputs = (!silent_audio).then(|| {
+            let outputs = crate::outputs::DesktopOutputs::start(FileStorage::new(data_dir.clone()));
+            audio.follow(outputs.route());
+            outputs
+        });
         Self {
             clock: DesktopClock::new(),
-            audio: DesktopAudio::new(silent_audio),
+            audio,
             video: FrameSink::new(),
             surface: DesktopSurface::new(),
             input: DesktopInput::default(),
@@ -334,6 +345,8 @@ impl DesktopHost {
             services: None,
             writer: Default::default(),
             net: crate::net::DesktopNet::new(),
+            #[cfg(target_os = "linux")]
+            outputs,
         }
     }
 }
@@ -382,6 +395,10 @@ impl Host for DesktopHost {
     }
     fn app_services(&mut self) -> Option<&mut dyn rvp_host::AppServices> {
         self.services.as_mut().map(|s| s as &mut dyn rvp_host::AppServices)
+    }
+    #[cfg(target_os = "linux")]
+    fn outputs(&mut self) -> Option<&mut dyn rvp_host::OutputDevices> {
+        self.outputs.as_mut().map(|o| o as &mut dyn rvp_host::OutputDevices)
     }
     fn opens_links(&self) -> bool {
         true

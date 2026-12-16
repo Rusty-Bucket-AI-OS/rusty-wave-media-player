@@ -58,6 +58,11 @@ tests fail at once with "No such file or directory" or "fixture generation faile
 The `Check` workflow (started by hand) runs the lints and tests with the toolchain the releases use, `RVP_TOOLCHAIN` in
 [`release.yml`](../../.github/workflows/release.yml). To lint as it does: `cargo +<that version> clippy --workspace --all-targets -- -D warnings`.
 
+## Checking the choice of sound output
+
+`tools/check-outputs.sh <rusty-wave binary> <media file> <empty folder>` runs the app on a PipeWire server of its own with null sinks only
+(nothing is heard, no hardware is touched), and unplugs and replugs the chosen device while it plays. Use a file of 60 s.
+
 ## Measuring a library scan
 
 `tools/gen-big-library.py` writes a synthetic, seeded library (10,000 tagged songs in 1,000 albums with covers, about 5 GB), and the desktop

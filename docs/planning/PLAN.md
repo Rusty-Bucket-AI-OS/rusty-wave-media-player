@@ -263,7 +263,7 @@ rate, playlist). The same API is exposed to JS by `rvp-host-web` for page integr
 | `winit` | 0.30.13 stable (0.31 is beta) | Apache-2.0 | no | n/a | Desktop window, input, drag-drop, fullscreen (M11). Pin the 0.30 line. |
 | `softbuffer` | 0.4.8 | MIT OR Apache-2.0 | no | n/a | **Preferred desktop presenter** (M11): we already produce a finished RGBA frame, so a CPU-to-window blit is enough and avoids wgpu. |
 | `pixels` | 0.17.2 | MIT | no | n/a | Alternative presenter (wgpu based, GPU scaling); heavier. Only if softbuffer is too slow at 4K. |
-| `cpal` | 0.18.2 | Apache-2.0 | no | n/a | Native audio output (M11); PipeWire, PulseAudio and ALSA on Linux. |
+| `cpal` | 0.18.2 | Apache-2.0 | no | n/a | Native audio output (M11). On Linux ALSA for the system default and, since 2026-12-16, the `pulseaudio` feature for a chosen device. |
 | `rfd` | 0.17.2 | MIT | no | n/a | Native open/save dialogs (portal-aware on Linux), for open file/folder and playlist export (M11). |
 | `souvlaki` | 0.8.3 | MIT | no | n/a | Media controls and MPRIS on Linux (M11, via `zbus`, MIT). `mpris-server` (0.10.0, **MPL-2.0**) is the alternative; fine unmodified. |
 | `directories` | 6.0.0 | MIT OR Apache-2.0 | no | n/a | XDG paths for the desktop library database and settings (M11). |
