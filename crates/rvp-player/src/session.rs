@@ -819,6 +819,8 @@ pub struct Session {
     hint: Option<LoudnessTags>,
     /// The crossfade being mixed, if any.
     fade: Option<FadeState>,
+    /// Stream time of the current item at which the next one began, from the start of a crossfade to the switch.
+    next_from: Option<Timestamp>,
     /// The loudness last given to the audio pipeline for the current item (`None`: nothing given yet).
     known_cur: Option<Option<f32>>,
     /// The level settings last given to the audio pipeline.
@@ -866,6 +868,7 @@ impl Session {
             settings: AudioSettings::default(),
             hint: None,
             fade: None,
+            next_from: None,
             known_cur: None,
             level_pushed: None,
             viz: None,
@@ -1347,6 +1350,7 @@ impl Session {
             self.feed_next = false;
         }
         self.fade = None;
+        self.next_from = None;
         if let Some(a) = &mut self.audio {
             a.reset(target);
         }
@@ -1409,6 +1413,7 @@ impl Session {
             if let Some(n) = &self.next {
                 n.sh.borrow_mut().video_ok = in_budget;
             }
+            self.skip_unseen_pictures(clock_us);
             self.exec.poll_all();
             if let Some(n) = &mut self.next {
                 n.exec.poll_all();
@@ -1830,6 +1835,27 @@ impl Session {
         }
     }
 
+    /// While two items with pictures are crossfaded only the current one's are shown. The other's must not pile up, or its demuxer
+    /// stops and its sound with it: the coming item's pictures are dropped as its sound passes them (so the right one is ready at the
+    /// switch), and those of the item that has gone are not decoded at all any more.
+    fn skip_unseen_pictures(&self, clock_us: Timestamp) {
+        if let Some(f) = self.fade.as_ref().filter(|f| f.old_exec.is_some()) {
+            let mut a = f.a.borrow_mut();
+            a.video_ok = false;
+            a.video_in.clear();
+            a.video_dec.clear();
+        }
+        // Not tied to `fade`: the mixture is made ahead of what is heard, so the fade is over for the mixer before the switch.
+        if let (Some(from), Some(n)) = (self.next_from, &self.next) {
+            let pos = clock_us - from;
+            let mut b = n.sh.borrow_mut();
+            b.clock_us = pos;
+            while b.video_dec.len() >= 2 && b.video_dec[1].pts <= pos {
+                b.video_dec.pop_front();
+            }
+        }
+    }
+
     /// Both items of a crossfade at once: keep each one's share of the mixer stocked and send the mixture on.
     fn feed_fade(&mut self, out: &mut AudioOut, want: usize) {
         let Some(fade) = &self.fade else { return };
@@ -1888,7 +1914,8 @@ impl Session {
     }
 
     /// Where (stream time of the audio fed, microseconds) the crossfade into the queued item is to begin, if there is to be
-    /// one: the settings ask for it, both items are plain audio that can be mixed (no picture on either side), they are not
+    /// one: the settings ask for it, both items have audio that can be mixed (a picture on either side only with "crossfade video
+    /// playlists" on: the sound blends and the picture changes when the second item becomes the current one), they are not
     /// consecutive tracks of a gapless album, and the fade is long enough to hear. The fade is as long as the setting,
     /// shortened to a third of the shorter item; when that leaves less than a quarter of a second the join stays gapless.
     fn fade_threshold(&self) -> Option<Timestamp> {
@@ -1905,7 +1932,8 @@ impl Session {
             return None;
         }
         let has_video = |s: &Shared| s.streams.iter().any(|i| i.kind == StreamKind::Video);
-        if has_video(&cur) || has_video(&nx) || same_gapless_album(&cur.meta, &nx.meta) {
+        let picture = has_video(&cur) || has_video(&nx);
+        if (picture && !self.settings.crossfade_video) || same_gapless_album(&cur.meta, &nx.meta) {
             return None;
         }
         let (d_a, d_b) = (audio_end(&cur)?, audio_end(&nx)?);
@@ -1930,6 +1958,7 @@ impl Session {
         let frames = (len * out.sink_params().sample_rate as i64 / 1_000_000) as u64;
         out.begin_fade(frames, self.item_no + 1, known_b);
         self.fade = Some(FadeState { a: self.sh.clone(), b: n.sh.clone(), old_exec: None });
+        self.next_from = Some(end);
         self.feed_next = true;
         self.known_cur = Some(known_b);
         true
@@ -1939,6 +1968,7 @@ impl Session {
     /// happens during playback (gapless); `None` means the previous item ended and the new one starts from zero.
     fn promote(&mut self, now: Timestamp, heard: Option<Timestamp>) {
         let Some(n) = self.next.take() else { return };
+        self.next_from = None;
         let old_exec = core::mem::replace(&mut self.exec, n.exec);
         if heard.is_some() {
             // In the middle of a crossfade the first item's tasks are still needed for the rest of it.

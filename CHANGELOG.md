@@ -7,6 +7,12 @@ described by their git tags.
 
 ## [Unreleased]
 
+### Added
+
+- Audio settings: "Crossfade video playlists", under Crossfade. When on, videos in a playlist or the queue
+  fade into each other too (the sound blends, the picture changes halfway). Off by default: a video plays to
+  its end. The saved audio settings move to format version 2; older ones are taken over as they are.
+
 ### Fixed
 
 - An item reached with Next, Back, or by the queue or a playlist running on now starts from the beginning.

@@ -32,7 +32,7 @@ use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use library::{LibState, RESUME_MIN_AUDIO_US, is_playlist_name};
-use rvp_core::settings::SETTINGS_KEY;
+use rvp_core::settings::{SETTINGS_KEY, SETTINGS_VERSION};
 use rvp_core::{AudioSettings, CodecFactory, LevelMode, LoudnessTags, Timestamp};
 use rvp_host::{
     FrameSink, Host, InputEvent, NowPlayingMeta, OpenRequest, PlayState, Playback, Rect, Storage,
@@ -368,8 +368,13 @@ impl App {
         if !self.settings_loaded {
             self.settings_loaded = true;
             if let Some(bytes) = rvp_core::task::block_on(host.storage().load(SETTINGS_KEY)) {
-                if let Some(s) = core::str::from_utf8(&bytes).ok().and_then(AudioSettings::from_text) {
+                let text = core::str::from_utf8(&bytes).unwrap_or_default();
+                if let Some(s) = AudioSettings::from_text(text) {
                     self.settings = s;
+                    // Text of an older version is written back in today's format.
+                    if AudioSettings::text_version(text).is_some_and(|v| v < SETTINGS_VERSION) {
+                        rvp_core::task::block_on(host.storage().store(SETTINGS_KEY, s.to_text().as_bytes()));
+                    }
                 }
             }
         }
@@ -1302,6 +1307,13 @@ impl App {
                 let secs = self.settings.crossfade_secs;
                 self.settings_toast(
                     &if on { format!("Crossfade on ({secs} s)") } else { "Crossfade off".into() },
+                    now,
+                );
+            }
+            Action::SetCrossfadeVideo(on) => {
+                self.update_settings(host, |s| s.crossfade_video = on);
+                self.settings_toast(
+                    if on { "Crossfade video playlists on" } else { "Crossfade video playlists off" },
                     now,
                 );
             }

@@ -166,7 +166,8 @@ pub enum SelAction {
 
 /// The selection bar's actions for `view`, in the order they are drawn. Remove is offered only where the list owns its rows.
 pub fn bar_actions(view: View, detail: Option<Detail>) -> Vec<SelAction> {
-    let mut v = alloc::vec![SelAction::Play, SelAction::PlayNext, SelAction::AddToQueue, SelAction::AddToPlaylist];
+    let mut v =
+        alloc::vec![SelAction::Play, SelAction::PlayNext, SelAction::AddToQueue, SelAction::AddToPlaylist];
     if removable(view, detail) {
         v.push(SelAction::Remove);
     }
@@ -176,7 +177,8 @@ pub fn bar_actions(view: View, detail: Option<Detail>) -> Vec<SelAction> {
 
 /// Removing picked rows means something in this view (it edits the list itself, never the library's files).
 pub fn removable(view: View, detail: Option<Detail>) -> bool {
-    matches!(view, View::Queue | View::History | View::Favorites | View::Playlists) || matches!(detail, Some(Detail::Playlist(_)))
+    matches!(view, View::Queue | View::History | View::Favorites | View::Playlists)
+        || matches!(detail, Some(Detail::Playlist(_)))
 }
 
 /// The library action that carries out a queue or playlist action on the whole selection at once ([`Scope::Selection`]), so the
@@ -207,7 +209,12 @@ impl crate::ui::Ui {
     /// The actions that carry out `act` on the multi-selected items of the view on screen. Clear clears and gives none. Remove
     /// takes queue rows out of the queue, entries out of their playlist, rows out of the history and songs or videos out of the
     /// favorites (never a library file); it clears the selection, whose indices no longer match the list.
-    pub fn selection_actions(&mut self, act: SelAction, playlist: Option<u32>, ctx: &super::LibCtx<'_>) -> Vec<Action> {
+    pub fn selection_actions(
+        &mut self,
+        act: SelAction,
+        playlist: Option<u32>,
+        ctx: &super::LibCtx<'_>,
+    ) -> Vec<Action> {
         if act == SelAction::Clear {
             self.lib.multi.clear();
             self.dirty = true;
@@ -240,7 +247,9 @@ impl crate::ui::Ui {
         let mut v = Vec::with_capacity(out.len());
         for a in core::mem::take(out) {
             match a {
-                Action::Lib(LibAction::OnSelection(act, pl)) => v.extend(self.selection_actions(act, pl, ctx)),
+                Action::Lib(LibAction::OnSelection(act, pl)) => {
+                    v.extend(self.selection_actions(act, pl, ctx))
+                }
                 a => v.push(a),
             }
         }
@@ -255,14 +264,18 @@ impl crate::ui::Ui {
         for e in self.lib.multi.indices().filter_map(|i| rows.ents.get(i)) {
             match e.kind {
                 EntKind::Track { id, .. } | EntKind::Video { id, .. } => ids.push(id),
-                EntKind::Album(ai) => ids.extend(ctx.lib.albums().get(ai).map(|a| a.tracks.clone()).unwrap_or_default()),
+                EntKind::Album(ai) => {
+                    ids.extend(ctx.lib.albums().get(ai).map(|a| a.tracks.clone()).unwrap_or_default())
+                }
                 EntKind::Artist(ai) => {
                     if let Some(a) = ctx.lib.artists().get(ai) {
                         ids.extend(self.scope_tracks(Scope::Artist(a.id), ctx, model));
                     }
                 }
                 EntKind::Playlist(p) => ids.extend(self.scope_tracks(Scope::Playlist(p), ctx, model)),
-                EntKind::Queue(q) => ids.extend(model.playlist.iter().find(|x| x.id == q).and_then(|x| x.track)),
+                EntKind::Queue(q) => {
+                    ids.extend(model.playlist.iter().find(|x| x.id == q).and_then(|x| x.track))
+                }
                 EntKind::PlEntry { pl, idx } => {
                     ids.extend(ctx.lib.playlist(pl).and_then(|p| p.entries.get(idx)).and_then(|x| x.track))
                 }
@@ -273,7 +286,13 @@ impl crate::ui::Ui {
 
     /// A click on the selection-bar button at `r`: Add to playlist opens the playlists (and "New playlist…") at the button; the
     /// rest act at once.
-    pub(crate) fn sel_bar_action(&mut self, a: SelAction, r: crate::gfx::RectF, ctx: &super::LibCtx<'_>, out: &mut Vec<Action>) {
+    pub(crate) fn sel_bar_action(
+        &mut self,
+        a: SelAction,
+        r: crate::gfx::RectF,
+        ctx: &super::LibCtx<'_>,
+        out: &mut Vec<Action>,
+    ) {
         if a == SelAction::AddToPlaylist {
             let items = super::menus::selection_playlists(ctx);
             self.open_menu_at(items, r.x, r.y, Some(0));

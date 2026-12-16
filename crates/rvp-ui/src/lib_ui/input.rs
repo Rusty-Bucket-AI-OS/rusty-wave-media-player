@@ -823,7 +823,9 @@ impl Ui {
                 }
                 let items = match hit {
                     // On one of several picked items the menu acts on the whole selection.
-                    LibHit::Ent(i) | LibHit::EntPlay(i) if self.lib.multi.len() > 1 && self.lib.multi.contains(i) => {
+                    LibHit::Ent(i) | LibHit::EntPlay(i)
+                        if self.lib.multi.len() > 1 && self.lib.multi.contains(i) =>
+                    {
                         self.lib.sel = Some(i);
                         menus::selection_menu(self, ctx)
                     }

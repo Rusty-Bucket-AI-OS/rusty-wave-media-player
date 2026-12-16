@@ -41,7 +41,7 @@ test.describe("Audio settings", () => {
   test("a) the panel opens with U, the mouse and the keyboard change every setting, and a reload keeps them", async ({ page }) => {
     const errors = await boot(page);
     let a = await audio(page);
-    expect(a).toMatchObject({ crossfade: false, crossfade_secs: 5, auto_level: false, target_lufs: -14, level_mode: "track", echo_skip: true });
+    expect(a).toMatchObject({ crossfade: false, crossfade_secs: 5, crossfade_video: false, auto_level: false, target_lufs: -14, level_mode: "track", echo_skip: true });
     let p = await openPanel(page);
     // The keyboard belongs to the panel: N would be "next", Space flips the crossfade switch (the focus starts there).
     await press(page, "n");
@@ -51,7 +51,12 @@ test.describe("Audio settings", () => {
     await press(page, "Tab");
     await press(page, "ArrowRight");
     expect((await audio(page)).crossfade_secs).toBe(6);
-    // "Echo out on skip" sits under the length: on by default, Space turns it off.
+    // "Crossfade video playlists" sits under the length: off by default, Space turns it on.
+    await press(page, "ArrowDown");
+    expect((await snap(page)).audio_panel.focus).toBe("crossfade_video");
+    await press(page, "Space");
+    expect((await audio(page)).crossfade_video).toBe(true);
+    // Then "Echo out on skip": on by default, Space turns it off.
     await press(page, "ArrowDown");
     expect((await snap(page)).audio_panel.focus).toBe("echo_skip");
     await press(page, "Space");
@@ -87,6 +92,7 @@ test.describe("Audio settings", () => {
     expect(a).toMatchObject({
       crossfade: want.crossfade,
       crossfade_secs: 10,
+      crossfade_video: true,
       auto_level: true,
       target_lufs: -23,
       level_mode: "album",
@@ -107,7 +113,7 @@ test.describe("Audio settings", () => {
     await page.mouse.move(...center(effects.rect));
     await frames(page, 2);
     s = await snap(page);
-    for (const l of ["Audio settings…", "Crossfade: off", "Echo out on skip: on", "Auto-level: off", "Crossfade length", "Target level", "Level each track", "Level whole albums"]) {
+    for (const l of ["Audio settings…", "Crossfade: off", "Crossfade video playlists: off", "Echo out on skip: on", "Auto-level: off", "Crossfade length", "Target level", "Level each track", "Level whole albums"]) {
       expect(row(l), l).toBeTruthy();
     }
     // Turn the crossfade on from the menu (the toast says so), then the length from its submenu.

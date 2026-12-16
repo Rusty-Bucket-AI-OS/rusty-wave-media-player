@@ -267,10 +267,18 @@ impl Ui {
             LibHit::None | LibHit::Menu(..) | LibHit::Scrim => None,
             LibHit::SelBar(i) => self.lib.sel_btns.get(i).and_then(|(a, _)| match a {
                 crate::lib_ui::SelAction::Play => tip("Play the selected items now, in list order.", ""),
-                crate::lib_ui::SelAction::PlayNext => tip("Play the selected items after the one playing.", ""),
-                crate::lib_ui::SelAction::AddToQueue => tip("Add the selected items to the end of the queue.", ""),
-                crate::lib_ui::SelAction::AddToPlaylist => tip("Add the selected items to a playlist, or start a new one.", ""),
-                crate::lib_ui::SelAction::Remove => tip("Take the selected items out of this list (your files stay).", ""),
+                crate::lib_ui::SelAction::PlayNext => {
+                    tip("Play the selected items after the one playing.", "")
+                }
+                crate::lib_ui::SelAction::AddToQueue => {
+                    tip("Add the selected items to the end of the queue.", "")
+                }
+                crate::lib_ui::SelAction::AddToPlaylist => {
+                    tip("Add the selected items to a playlist, or start a new one.", "")
+                }
+                crate::lib_ui::SelAction::Remove => {
+                    tip("Take the selected items out of this list (your files stay).", "")
+                }
                 crate::lib_ui::SelAction::Clear => tip("Clear the selection.", "Esc"),
             }),
             LibHit::DrawerBtn => tip("Open the menu: the views, folders and settings.", ""),
@@ -758,6 +766,10 @@ impl Ui {
             A::CrossfadeLength => {
                 ("How long the fade lasts, 2 to 10 seconds. Left and Right change it.", "Left / Right")
             }
+            A::CrossfadeVideo => (
+                "Fade videos in a playlist or the queue into each other too: the sound blends and the picture changes halfway. Off: every video plays to its end.",
+                "Space",
+            ),
             A::EchoSkip => (
                 "When you skip a song, its last moments echo out and fade while the next song comes in. Songs only, never a natural end.",
                 "Space",

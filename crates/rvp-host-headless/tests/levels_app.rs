@@ -127,6 +127,7 @@ fn the_settings_are_kept_in_storage_and_read_back() {
     assert_eq!(r.app.audio_settings(), AudioSettings::default());
     r.act(Action::SetCrossfade(true));
     r.act(Action::SetCrossfadeSecs(7));
+    r.act(Action::SetCrossfadeVideo(true));
     r.act(Action::SetAutoLevel(true));
     r.act(Action::SetTargetLufs(-18));
     r.act(Action::SetLevelMode(LevelMode::Album));
@@ -136,6 +137,7 @@ fn the_settings_are_kept_in_storage_and_read_back() {
     let want = AudioSettings {
         crossfade: true,
         crossfade_secs: 10,
+        crossfade_video: true,
         auto_level: true,
         target_lufs: -10,
         level_mode: LevelMode::Album,
@@ -152,6 +154,7 @@ fn the_settings_are_kept_in_storage_and_read_back() {
         (Some(true), Some(10), Some(true))
     );
     assert_eq!((a["target_lufs"].as_i64(), a["level_mode"].as_str()), (Some(-10), Some("album")));
+    assert_eq!(a["crossfade_video"].as_bool(), Some(true));
     // A restart on the same storage.
     let storage = std::mem::take(&mut r.host.storage.0);
     let mut host = UiHost::new();
@@ -160,6 +163,16 @@ fn the_settings_are_kept_in_storage_and_read_back() {
     r2.run(100);
     assert_eq!(r2.app.audio_settings(), want);
     assert_eq!(r2.app.model().audio, want);
+    // Settings of the version before "crossfade video playlists" are taken over with it off, and written back in the new format.
+    let mut host = UiHost::new();
+    host.storage
+        .0
+        .insert("settings/audio".into(), b"rvp-audio-settings 1\ncrossfade=1\ncrossfade_secs=8\n".to_vec());
+    let mut old = Rig::with(host);
+    old.run(50);
+    let want = AudioSettings { crossfade: true, crossfade_secs: 8, ..AudioSettings::default() };
+    assert_eq!(old.app.audio_settings(), want);
+    assert_eq!(old.host.storage.0["settings/audio"], want.to_text().into_bytes());
     // Damaged or foreign contents are ignored, the defaults stay.
     for junk in [&b"\xff\xfe\x00 not text"[..], b"", b"something else\ncrossfade=1\n"] {
         let mut host = UiHost::new();
@@ -192,6 +205,9 @@ fn the_panel_is_reachable_from_the_keyboard_and_the_mouse_on_both_faces() {
     r.key(Key::Other("Tab".into()));
     r.key(Key::Right);
     assert_eq!(r.app.audio_settings().crossfade_secs, 6);
+    r.key(Key::Down); // crossfade video playlists (off by default)
+    r.key(Key::Space);
+    assert!(r.app.audio_settings().crossfade_video);
     r.key(Key::Down); // echo out on skip (on by default)
     r.key(Key::Space);
     assert!(!r.app.audio_settings().echo_skip);

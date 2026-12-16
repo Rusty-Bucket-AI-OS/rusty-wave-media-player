@@ -2473,7 +2473,10 @@ fn the_selection_bar_shows_the_count_and_its_buttons_act() {
     r.draw();
     let shown: Vec<SelAction> = r.ui.lib.sel_btns.iter().map(|(a, _)| *a).collect();
     assert_eq!(shown, selection::bar_actions(View::Tracks, None));
-    assert_eq!(click_sel_btn(&mut r, SelAction::Play), [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Now))]);
+    assert_eq!(
+        click_sel_btn(&mut r, SelAction::Play),
+        [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Now))]
+    );
     assert_eq!(
         click_sel_btn(&mut r, SelAction::PlayNext),
         [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Next))]
@@ -2518,7 +2521,11 @@ fn remove_in_favorites_unhearts_and_tracks_offers_no_remove() {
     r.lib.toggle_favorite(first);
     r.ui.show_view(View::Favorites);
     r.draw();
-    let pos = r.ents().iter().position(|e| matches!(e.kind, EntKind::Track { id, .. } if id == first)).expect("listed");
+    let pos = r
+        .ents()
+        .iter()
+        .position(|e| matches!(e.kind, EntKind::Track { id, .. } if id == first))
+        .expect("listed");
     r.ui.lib.multi.toggle(pos);
     let ctx = LibCtx {
         lib: &r.lib,
@@ -2528,7 +2535,10 @@ fn remove_in_favorites_unhearts_and_tracks_offers_no_remove() {
         video: None,
         resume: crate::lib_ui::no_resume(),
     };
-    assert_eq!(r.ui.selection_actions(SelAction::Remove, None, &ctx), [Action::Lib(LibAction::ToggleFavorite(first))]);
+    assert_eq!(
+        r.ui.selection_actions(SelAction::Remove, None, &ctx),
+        [Action::Lib(LibAction::ToggleFavorite(first))]
+    );
     assert!(!selection::removable(View::Tracks, None));
 }
 
