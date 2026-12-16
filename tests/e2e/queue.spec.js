@@ -81,3 +81,41 @@ for (const shuffle of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("queue rows are sorted by dragging, several at once, and Shift and Ctrl pick them", async ({ page }, testInfo) => {
+  const errors = await boot(page);
+  await selectTrack(page, 1);
+  await press(page, "Enter");
+  await waitFor(page, () => window.rvp.snapshot().state === "playing");
+  await press(page, "Space");
+  await waitFor(page, () => window.rvp.snapshot().state === "paused");
+  const q = await queueLabels(page);
+  const mid = async (i) => {
+    const r = (await snap(page)).lib.ents.find((e) => e.i === i).rect;
+    return [r.x + r.w / 2, r.y + r.h / 2];
+  };
+  // Rows 2 and 4 (Ctrl+click), dragged to the top: behind what plays.
+  await page.keyboard.down("Control");
+  for (const i of [2, 4]) await page.mouse.click(...(await mid(i)));
+  await page.keyboard.up("Control");
+  await waitFor(page, () => window.rvp.snapshot().lib.picked.join() === "2,4");
+  const [x, y] = await mid(4);
+  const [, top] = await mid(0);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, top + 40, { steps: 4 });
+  await frames(page, 3);
+  await page.screenshot({ path: testInfo.outputPath("drag.png") });
+  await page.mouse.move(x, top, { steps: 2 });
+  await page.mouse.up();
+  await waitFor(page, (t) => window.rvp.snapshot().lib.ents[1].label === t, q[2]);
+  expect((await queueLabels(page)).slice(0, 5)).toEqual([q[0], q[2], q[4], q[1], q[3]]);
+  expect((await snap(page)).playlist.find((e) => e.current).label).toBe(q[0]);
+  // Shift and the arrows pick a range from the row the keyboard is on.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await waitFor(page, () => window.rvp.snapshot().lib.picked.join() === "0,1,2");
+  expect(errors).toEqual([]);
+});

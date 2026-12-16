@@ -25,9 +25,11 @@ fn play(label: &str, hint: &str, scope: Scope, how: Enqueue) -> MenuItem {
 }
 
 /// "Add to playlist" with the saved playlists as its entries.
-fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
+pub(super) fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
     let mut sub = alloc::vec![item("New playlist\u{2026}", Action::Lib(LibAction::NewPlaylistFrom(scope)))];
-    for (i, p) in ctx.lib.playlists().iter().enumerate().take(14) {
+    // Not a playlist to itself.
+    let others = ctx.lib.playlists().iter().filter(|p| scope != Scope::Playlist(p.id));
+    for (i, p) in others.enumerate() {
         let mut m = item(&p.name, Action::Lib(LibAction::AddToPlaylist(p.id, scope)));
         if i == 0 {
             m.separator = true;
@@ -37,12 +39,61 @@ fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
     MenuItem::parent("Add to playlist", sub)
 }
 
+/// "Add the whole queue to a playlist", with the playlists as its entries.
+pub(super) fn add_queue_to_playlist(ctx: &LibCtx<'_>) -> MenuItem {
+    let mut m = add_to_playlist(Scope::Queue, ctx);
+    m.label = "Add whole queue to playlist".into();
+    m
+}
+
+/// "Select all" and "Select none" for a list of more than one item (on a phone also "Select", which starts picking with row `on`).
+fn select_items(ui: &Ui, on: Option<usize>) -> Vec<MenuItem> {
+    use super::selection::SelAction;
+    let n = ui.lib.rows.as_ref().map_or(0, |r| r.ents.len());
+    let act = |a| Action::Lib(LibAction::OnSelection(a, None));
+    let mut v = Vec::new();
+    if n > 1 {
+        if on.is_some() && (ui.w as f32) < 600.0 * ui.scale {
+            v.push(item("Select", act(SelAction::Start)));
+        }
+        v.push(hinted("Select all", "Ctrl+A", act(SelAction::All)).enabled(ui.lib.multi.len() < n));
+        v.push(hinted("Select none", "Esc", act(SelAction::Clear)).enabled(!ui.lib.multi.is_empty()));
+        v[0].separator = true;
+    }
+    v
+}
+
+/// The menu of the empty space of a list, a page's top block and the keyboard with nothing selected: what applies to the whole list, then
+/// the general menu.
+pub(crate) fn list_menu(ui: &Ui, model: &UiModel, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    let mut v = select_items(ui, None);
+    match (ui.lib.view, ui.lib.detail) {
+        (_, Some(Detail::Album(a))) => v.push(add_to_playlist(Scope::Album(a), ctx)),
+        (_, Some(Detail::Artist(a))) => v.push(add_to_playlist(Scope::Artist(a), ctx)),
+        (_, Some(Detail::Playlist(p))) => v.push(add_to_playlist(Scope::Playlist(p), ctx)),
+        (View::Queue, None) if !model.playlist.is_empty() => v.push(add_queue_to_playlist(ctx)),
+        _ => {}
+    }
+    let own = !v.is_empty();
+    let mut rest = global_menu(ui, model, ctx);
+    if let Some(m) = rest.first_mut() {
+        m.separator = own;
+    }
+    v.extend(rest);
+    v
+}
+
+/// The menu of a song in the Now playing screen's "up next" list: that of its row in the queue.
+pub(crate) fn queue_item_menu(ui: &Ui, id: u32, model: &UiModel, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    ent_menu_base(ui, EntKind::Queue(id), model, ctx, ctx.lib)
+}
+
 /// "New playlist…" and the saved playlists, for adding the whole multi-selection.
 pub(super) fn selection_playlists(ctx: &LibCtx<'_>) -> Vec<MenuItem> {
     use super::selection::SelAction;
     let on = |pl: Option<u32>| Action::Lib(LibAction::OnSelection(SelAction::AddToPlaylist, pl));
     let mut sub = alloc::vec![item("New playlist\u{2026}", on(None))];
-    for (i, p) in ctx.lib.playlists().iter().enumerate().take(14) {
+    for (i, p) in ctx.lib.playlists().iter().enumerate() {
         let mut m = item(&p.name, on(Some(p.id)));
         m.separator = i == 0;
         sub.push(m);
@@ -59,24 +110,22 @@ pub(super) fn selection_menu(ui: &Ui, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
     head.heading = true;
     head.action = None;
     v.push(head);
-    for a in bar_actions(ui.lib.view, ui.lib.detail) {
+    for a in bar_actions(ui.lib.view, ui.lib.detail).into_iter().filter(|a| *a != SelAction::Clear) {
         v.push(match a {
             SelAction::Play => item("Play", on(a, None)),
             SelAction::PlayNext => item("Play next", on(a, None)),
             SelAction::AddToQueue => item("Add to queue", on(a, None)),
             SelAction::AddToPlaylist => MenuItem::parent("Add to playlist", selection_playlists(ctx)),
             SelAction::Remove => {
-                let mut m = item("Remove", on(a, None));
+                let playlists = ui.lib.view == View::Playlists && ui.lib.detail.is_none();
+                let mut m = item(if playlists { "Delete" } else { "Remove" }, on(a, None));
                 m.separator = true;
                 m
             }
-            SelAction::Clear => {
-                let mut m = hinted("Clear selection", "Esc", on(a, None));
-                m.separator = true;
-                m
-            }
+            SelAction::Clear | SelAction::All | SelAction::Start => continue,
         });
     }
+    v.extend(select_items(ui, None));
     v
 }
 
@@ -111,6 +160,7 @@ pub(crate) fn ent_menu(ui: &Ui, i: usize, model: &UiModel, ctx: &LibCtx<'_>) -> 
     if let Some(seq) = from_history {
         menu.push(hinted("Remove from history", "Delete", Action::Lib(LibAction::RemoveFromHistory(seq))));
     }
+    menu.extend(select_items(ui, Some(i)));
     menu
 }
 
@@ -140,6 +190,7 @@ fn ent_menu_base(
             play("Play", "Enter", Scope::ListFrom(pos as u32), Enqueue::Now),
             play("Play next", "Ctrl+Enter", Scope::Video(id), Enqueue::Next),
             play("Add to queue", "Shift+Enter", Scope::Video(id), Enqueue::Append),
+            add_to_playlist(Scope::Video(id), ctx),
             favorite(id, ctx).sep(),
         ],
         EntKind::Album(ai) => {
@@ -178,6 +229,7 @@ fn ent_menu_base(
             play("Shuffle", "", Scope::Playlist(id), Enqueue::ShuffleNow),
             play("Play next", "", Scope::Playlist(id), Enqueue::Next),
             play("Add to queue", "", Scope::Playlist(id), Enqueue::Append),
+            add_to_playlist(Scope::Playlist(id), ctx),
             item("Rename\u{2026}", Action::Lib(LibAction::RenamePlaylist(id))).sep(),
             item("Export as M3U8", Action::Lib(LibAction::ExportPlaylist(id, false))),
             item("Export as PLS", Action::Lib(LibAction::ExportPlaylist(id, true))),
@@ -188,11 +240,13 @@ fn ent_menu_base(
             let mut v = alloc::vec![
                 hinted("Play", "Enter", Action::PlayItem(id)),
                 item("Play next", Action::Lib(LibAction::QueueToNext(id))),
+                add_to_playlist(Scope::QueueItem(id), ctx),
                 hinted("Remove from queue", "Delete", Action::RemoveItem(id)),
                 hinted("Move up", "Alt+Up", Action::MoveItem(id, -1)).sep(),
                 hinted("Move down", "Alt+Down", Action::MoveItem(id, 1)),
                 item("Clear queue", Action::ClearPlaylist).sep(),
                 item("Save queue as playlist\u{2026}", Action::Lib(LibAction::NewPlaylistFrom(Scope::Queue))),
+                add_queue_to_playlist(ctx),
             ];
             if let Some(t) = track {
                 v.push(favorite(t, ctx).sep());
@@ -216,6 +270,7 @@ fn ent_menu_base(
                     .enabled(present),
                 item("Play next", Action::Lib(LibAction::Play(one, Enqueue::Next))).enabled(present),
                 item("Add to queue", Action::Lib(LibAction::Play(one, Enqueue::Append))).enabled(present),
+                add_to_playlist(Scope::PlaylistEntry(pl, idx as u32), ctx),
                 hinted(
                     "Remove from playlist",
                     "Delete",

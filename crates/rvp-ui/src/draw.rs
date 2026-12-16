@@ -739,9 +739,21 @@ impl Ui {
             Paint::Solid(fade(t::white(), 0.07)),
             1.0,
         );
+        let (up, down) = p.more();
+        for (on, icon, y) in [
+            (up, Icon::ArrowUp, p.rect.y + p.pad * 0.5),
+            (down, Icon::ArrowDown, p.rect.bottom() - p.pad * 0.5),
+        ] {
+            if on {
+                self.icon(fb, icon, p.rect.cx(), y, 14.0, t::text_muted(), 1.0, false);
+            }
+        }
         for (i, it) in p.items.iter().enumerate() {
             let r = p.rows[i];
-            if it.separator && i > 0 {
+            if !p.shows(&r) {
+                continue;
+            }
+            if it.separator && i > 0 && p.shows(&p.rows[i - 1]) {
                 fb.fill_rect_paint(
                     RectF::new(r.x + 12.0 * s, r.y - 4.5 * s, r.w - 24.0 * s, 1.0 * s),
                     Paint::Solid(fade(t::white(), 0.09)),

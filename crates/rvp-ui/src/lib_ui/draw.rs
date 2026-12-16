@@ -1002,7 +1002,7 @@ impl Ui {
     fn draw_scrollbar(&mut self, fb: &mut FrameBuffer, g: &Geom) {
         let s = self.scale;
         let Some(rows) = &self.lib.rows else { return };
-        let total = rows.total;
+        let total = rows.total + self.sel_foot();
         let h = g.m.body.h;
         if total <= h + 1.0 {
             return;
@@ -1072,30 +1072,8 @@ impl Ui {
                 }
             }
         }
-        // The drop line of a row being dragged to a new place.
-        if let Some(super::LibDrag::Reorder { from, to, moved: true, .. }) = self.lib.drag {
-            if let (Some(&(_, r)), Some(&(_, f))) = (
-                self.lib.visible.iter().find(|(i, _)| *i == to),
-                self.lib.visible.iter().find(|(i, _)| *i == from),
-            ) {
-                let y = if to > from { r.bottom() } else { r.y };
-                let s = self.scale;
-                fb.fill_rrect(
-                    RectF::new(r.x, y - 1.5 * s, r.w, 3.0 * s),
-                    1.5 * s,
-                    Paint::Solid(t::cyan_500()),
-                    0.95,
-                );
-                fb.fill_rrect(
-                    RectF::new(r.x - 3.0 * s, y - 4.0 * s, 8.0 * s, 8.0 * s),
-                    4.0 * s,
-                    Paint::Solid(t::cyan_500()),
-                    1.0,
-                );
-                fb.stroke_rrect(f, 10.0 * s, 1.5 * s, fade(t::cyan_500(), 0.7), 1.0);
-            }
-        }
         self.lib.rows = Some(rows);
+        self.draw_drag_rows(fb, g, model);
         animated
     }
 
@@ -1798,16 +1776,24 @@ impl Ui {
         let label = count_label(self.lib.multi.len());
         self.text(fb, Face::SansBold, 14.0, bar.x + 18.0 * s, bar.cy(), &label, t::text_strong(), 1.0, 0.0);
         let mut x = bar.x + 18.0 * s + self.text_w(Face::SansBold, 14.0, &label, 0.0) + 16.0 * s;
-        for a in bar_actions(self.lib.view, self.lib.detail) {
-            let (label, icon) = match a {
-                SelAction::Play => ("Play", Icon::Play),
-                SelAction::PlayNext => ("Play next", Icon::ListEnd),
-                SelAction::AddToQueue => ("Add to queue", Icon::ListPlus),
-                SelAction::AddToPlaylist => ("Add to playlist\u{2026}", Icon::Plus),
-                SelAction::Remove => ("Remove", Icon::Trash2),
-                SelAction::Clear => ("Clear", Icon::X),
-            };
-            let w = self.text_w(Face::SansMedium, 13.0, label, 0.2) + 56.0 * s;
+        let playlists = self.lib.view == View::Playlists && self.lib.detail.is_none();
+        let btns: Vec<(SelAction, &str, Icon)> = bar_actions(self.lib.view, self.lib.detail)
+            .into_iter()
+            .map(|a| match a {
+                SelAction::Play => (a, "Play", Icon::Play),
+                SelAction::PlayNext => (a, "Play next", Icon::ListEnd),
+                SelAction::AddToQueue => (a, "Add to queue", Icon::ListPlus),
+                SelAction::AddToPlaylist => (a, "Add to playlist\u{2026}", Icon::Plus),
+                SelAction::Remove => (a, if playlists { "Delete" } else { "Remove" }, Icon::Trash2),
+                SelAction::Clear | SelAction::All | SelAction::Start => (a, "Select none", Icon::X),
+            })
+            .collect();
+        // In a narrow window the buttons are icons alone (with their tooltips), so that all of them fit.
+        let widths: Vec<f32> =
+            btns.iter().map(|b| self.text_w(Face::SansMedium, 13.0, b.1, 0.2) + 56.0 * s).collect();
+        let icons = x + widths.iter().sum::<f32>() + 8.0 * s * widths.len() as f32 > bar.right();
+        for ((a, label, icon), w) in btns.into_iter().zip(widths) {
+            let (label, w) = if icons { ("", 40.0 * s) } else { (label, w) };
             let r = RectF::new(x, bar.cy() - 17.0 * s, w, 34.0 * s);
             if r.right() > bar.right() - 8.0 * s {
                 break;

@@ -213,6 +213,9 @@ impl Ui {
             })
             .collect();
         j += &format!("\"ents\":[{}],", ents.join(","));
+        let picked: Vec<String> = l.multi.indices().map(|i| i.to_string()).collect();
+        let bar: Vec<String> = l.sel_btns.iter().map(|(a, r)| format!("\"{a:?}\":{}", rect(*r))).collect();
+        j += &format!("\"picked\":[{}],\"selection_bar\":{{{}}},", picked.join(","), bar.join(","));
         j += &format!("\"ent_count\":{},", l.rows.as_ref().map_or(0, |r| r.ents.len()));
         j += &format!("\"viz_cycle\":{},", model.viz_cycle);
         j += &format!("\"menu_open\":{},", self.menu_open());

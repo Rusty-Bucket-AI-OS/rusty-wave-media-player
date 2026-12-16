@@ -513,6 +513,32 @@ pub(crate) fn heart_rect(
 }
 
 impl Rows {
+    /// What entity `i` is, so that it can be found again when the list is rebuilt: `None` for an entry of a playlist, which is only known
+    /// by its place.
+    fn key_of(&self, i: usize) -> Option<(u8, u64)> {
+        if let Some(h) = self.hist.get(&i) {
+            return Some((0, h.seq));
+        }
+        Some(match self.ents.get(i)?.kind {
+            EntKind::Artist(a) => (1, a as u64),
+            EntKind::Album(a) => (2, a as u64),
+            EntKind::Track { id, .. } | EntKind::Video { id, .. } => (3, id as u64),
+            EntKind::Queue(q) => (4, q as u64),
+            EntKind::Playlist(p) => (5, p as u64),
+            EntKind::PlEntry { .. } => return None,
+        })
+    }
+
+    /// Where the entity at `i` of `self` is in `new`, the same list rebuilt: the same item, else (the same thing twice in a list) the one
+    /// nearest to where it was. An entry of a playlist keeps its place.
+    pub(crate) fn find_in(&self, i: usize, new: &Rows) -> Option<usize> {
+        let Some(key) = self.key_of(i) else { return (i < new.ents.len()).then_some(i) };
+        if new.key_of(i) == Some(key) {
+            return Some(i);
+        }
+        (0..new.ents.len()).filter(|&j| new.key_of(j) == Some(key)).min_by_key(|j| j.abs_diff(i))
+    }
+
     /// The entity under (`x`, `y`) given in body coordinates (`y` already includes the scroll), with the card rectangle's
     /// column geometry supplied by the caller.
     pub(crate) fn ent_at(&self, x: f32, y: f32, m: &Metrics) -> Option<usize> {

@@ -279,7 +279,9 @@ impl Ui {
                 crate::lib_ui::SelAction::Remove => {
                     tip("Take the selected items out of this list (your files stay).", "")
                 }
-                crate::lib_ui::SelAction::Clear => tip("Clear the selection.", "Esc"),
+                crate::lib_ui::SelAction::Clear
+                | crate::lib_ui::SelAction::All
+                | crate::lib_ui::SelAction::Start => tip("Select none: unpick everything.", "Esc"),
             }),
             LibHit::DrawerBtn => tip("Open the menu: the views, folders and settings.", ""),
             LibHit::Rail(v) => view_text(v),

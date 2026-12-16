@@ -19,12 +19,33 @@ Library keys: `1` Albums, `2` Artists, `3` Tracks, `4` Playlists, `5` Queue, `6`
 `Esc` clears and goes back). Plain arrows, `Home`/`End`, `PageUp`/`PageDown` move through the list or grid, `Enter` plays from the selected row (or
 opens an album, artist or playlist), `Shift+Enter` adds to the queue, `Ctrl+Enter` plays next, `Delete` removes from the queue or a playlist,
 `Alt+Up`/`Alt+Down` move an item, `Ctrl+B` collapses the side menu to icons (and expands it again; also the arrow at its top, or right-click it), `Backspace` or `Esc` go back, `Tab` walks rail, content and bar, the menu key or `Shift+F10` opens the context menu
-of the selection. `Ctrl+click` (`Cmd+click`) picks or unpicks an item, `Shift+click` picks a range, `Ctrl+A` (`Cmd+A`) picks every
-item of the list on screen (a violet tint and edge mark picked items). While anything is picked a bar at the foot of the list, and the
-right-click menu of a picked item, offer Play, Play next, Add to queue, Add to playlist (or a new one), Remove (queue, playlists,
-history, favorites; never your files) and Clear on all of them; `Esc` or a plain click clears the picks. `Ctrl+Left`/`Ctrl+Right` seek and `Ctrl+Up`/`Ctrl+Down` change the volume (`J`/`L` and `M` still work). In the visualizer:
+of the selection. `Ctrl+Left`/`Ctrl+Right` seek and `Ctrl+Up`/`Ctrl+Down` change the volume (`J`/`L` and `M` still work). In the visualizer:
 `Left`/`Right` change the effect, `C` the colours, `T` the title, `Enter` turns it on or off, `Shift+V` changes the effect by itself. With the pointer: click a card or row (double click plays),
-the play button on a card, right-click anything for its menu, drag queue rows to reorder, the mouse's back button goes back, the wheel scrolls.
+the play button on a card, right-click anything for its menu, drag rows to sort them (see below), the mouse's back button goes back, the wheel scrolls.
+
+Picking several items works in every list and grid (a violet tint and edge mark picked items):
+
+| Input | What it does |
+| --- | --- |
+| Click | Selects one item and drops the picks |
+| `Ctrl+click` (`Cmd+click`), `Ctrl+Space` | Picks or unpicks one item |
+| `Shift+click` | Picks from the last picked or selected item to this one; with `Ctrl` too, in addition to what is picked |
+| `Shift` + `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` | Picks from where the keyboard was; in grids also `Shift+Left`/`Shift+Right` (in lists those seek) |
+| `Ctrl+A`, **Select all** in a list's right-click menu | Picks everything |
+| `Esc`, **Select none** | Picks nothing |
+| **Select** in a row's menu (narrow windows) | Taps pick from then on |
+
+While anything is picked, a bar at the foot of the list and the right-click menu of a picked item offer Play, Play next, Add to queue, Add to
+playlist and Remove (queue, playlists, history, favorites; never your files) on all of them. With two or more picked, `Enter`,
+`Shift+Enter`, `Ctrl+Enter`, `Ctrl+F` and `Delete` act on all of them as well (whole playlists are deleted only from the menu or the bar). In
+the queue, Play and Play next move the picked rows forward rather than adding them again.
+
+**Add to playlist** is in the right-click menu of every song, album, artist, video, playlist, queue row and selection, with every playlist and
+"New playlist…" beneath it. Adding a playlist, or the whole queue ("Add whole queue to playlist"), adds all its items.
+
+Drag rows of the queue, of a playlist or of the list of playlists to sort them; dragging a picked row takes all picked rows along. A line shows
+where they land, the list scrolls near its edges, and `Esc` cancels. What is playing stays on top of the queue and keeps playing.
+
 Add a folder with the button in the rail (`Add folder`), drop one on the page, or open playlist files (`.m3u`, `.m3u8`, `.pls`) to import them.
 See [`host-api.md`](host-api.md) for the now-playing, visualizer and library interfaces. Screenshots are in [`docs/screenshots`](../screenshots).
 

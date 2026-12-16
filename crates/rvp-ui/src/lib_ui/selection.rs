@@ -2,8 +2,8 @@
 //!
 //! The model is pure: indices are positions in the view's entity list ([`super::rows::Rows::ents`]), so scrolling never touches
 //! it, while a change of view (or detail) clears it. Ctrl/Cmd+click toggles, Shift+click selects from the anchor (the last
-//! plain or toggled pick) to the clicked one, Ctrl+A picks everything, Esc clears. On touch, a long press turns on selection mode,
-//! in which a tap toggles.
+//! plain or toggled pick) to the clicked one, Ctrl+A picks everything, Esc clears. On a phone,
+//! "Select" in a row's menu turns on selection mode, in which a tap toggles.
 use super::rows::{Ent, EntKind};
 use super::{Detail, Enqueue, LibAction, Scope, View};
 use crate::actions::Action;
@@ -43,7 +43,7 @@ impl Selection {
         self.picked.iter().copied()
     }
 
-    /// A tap toggles (touch selection mode, started by a long press).
+    /// A tap toggles (touch selection mode).
     pub fn touch_mode(&self) -> bool {
         self.touch_mode
     }
@@ -67,6 +67,25 @@ impl Selection {
         self.anchor = Some(a);
     }
 
+    /// Ctrl+Shift+click: pick everything from the anchor to `i` as well, keeping the rest.
+    pub fn add_range_to(&mut self, i: usize) {
+        let a = self.anchor.unwrap_or(i);
+        self.picked.extend(a.min(i)..=a.max(i));
+        self.anchor = Some(a);
+    }
+
+    /// The `n` entities from `at` on are the picked ones (a block that was just moved there).
+    pub fn set_range(&mut self, at: usize, n: usize) {
+        self.picked = (at..at + n).collect();
+        self.anchor = Some(at);
+    }
+
+    /// The list was rebuilt: `to` says where each entity is now (`None`: gone).
+    pub fn remap(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        self.picked = self.picked.iter().filter_map(|&i| to(i)).collect();
+        self.anchor = self.anchor.and_then(to);
+    }
+
     /// Set the anchor of the next Shift range to `i` unless one is set.
     pub fn anchor_or(&mut self, i: usize) {
         self.anchor.get_or_insert(i);
@@ -87,7 +106,7 @@ impl Selection {
         self.touch_mode = false;
     }
 
-    /// A long press on `i` (touch): selection mode starts with `i` picked.
+    /// "Select" in the menu of `i` (a phone has no Ctrl key): selection mode starts with `i` picked.
     pub fn long_press(&mut self, i: usize) {
         self.touch_mode = true;
         self.picked.insert(i);
@@ -160,14 +179,21 @@ pub enum SelAction {
     AddToPlaylist,
     /// Remove the selection from where it is listed (queue, playlist, history, favorites).
     Remove,
-    /// Unpick everything.
+    /// Unpick everything ("Select none").
     Clear,
+    /// Pick everything in the list (menus only).
+    All,
+    /// Start picking with the row the menu was opened on: taps toggle from then on (menus on a phone only).
+    Start,
 }
 
 /// The selection bar's actions for `view`, in the order they are drawn. Remove is offered only where the list owns its rows.
 pub fn bar_actions(view: View, detail: Option<Detail>) -> Vec<SelAction> {
-    let mut v =
-        alloc::vec![SelAction::Play, SelAction::PlayNext, SelAction::AddToQueue, SelAction::AddToPlaylist];
+    let mut v = alloc::vec![SelAction::Play, SelAction::PlayNext];
+    if view != View::Queue || detail.is_some() {
+        v.push(SelAction::AddToQueue); // what is in the queue is there already
+    }
+    v.push(SelAction::AddToPlaylist);
     if removable(view, detail) {
         v.push(SelAction::Remove);
     }
@@ -194,7 +220,7 @@ pub fn queue_action(act: SelAction, playlist: Option<u32>) -> Option<LibAction> 
             Some(pl) => LibAction::AddToPlaylist(pl, sel),
             None => LibAction::NewPlaylistFrom(sel),
         },
-        SelAction::Remove | SelAction::Clear => return None,
+        SelAction::Remove | SelAction::Clear | SelAction::All | SelAction::Start => return None,
     })
 }
 
@@ -220,6 +246,35 @@ impl crate::ui::Ui {
             self.dirty = true;
             return Vec::new();
         }
+        if act == SelAction::All {
+            self.lib.multi.select_all(self.lib.rows.as_ref().map_or(0, |r| r.ents.len()));
+            self.dirty = true;
+            return Vec::new();
+        }
+        if act == SelAction::Start {
+            if let Some(i) = self.lib.sel {
+                self.lib.multi.long_press(i);
+            }
+            self.dirty = true;
+            return Vec::new();
+        }
+        // Rows of the queue are in it already: they are played or brought forward where they are, not added a second time.
+        if self.lib.view == View::Queue
+            && self.lib.detail.is_none()
+            && matches!(act, SelAction::Play | SelAction::PlayNext)
+        {
+            let Some(rows) = &self.lib.rows else { return Vec::new() };
+            let mut ids = self.lib.multi.targets(&rows.ents).queue_items;
+            let mut out = Vec::new();
+            if act == SelAction::Play && !ids.is_empty() {
+                out.push(Action::PlayItem(ids.remove(0)));
+            }
+            out.extend(ids.into_iter().map(|q| Action::Lib(LibAction::QueueToNext(q))));
+            return out;
+        }
+        if act == SelAction::Remove && !removable(self.lib.view, self.lib.detail) {
+            return Vec::new();
+        }
         if act != SelAction::Remove {
             return queue_action(act, playlist).map(Action::Lib).into_iter().collect();
         }
@@ -227,6 +282,7 @@ impl crate::ui::Ui {
         let t = self.lib.multi.targets(&rows.ents);
         let mut out: Vec<Action> = t.queue_items.iter().map(|&q| Action::RemoveItem(q)).collect();
         out.extend(remove_pl_entries(&t.pl_entries).into_iter().map(Action::Lib));
+        out.extend(t.playlists.iter().map(|&p| Action::Lib(LibAction::DeletePlaylist(p))));
         if self.lib.view == View::History {
             let seqs = self.lib.multi.indices().filter_map(|i| rows.hist.get(&i)).map(|h| h.seq);
             out.extend(seqs.map(|q| Action::Lib(LibAction::RemoveFromHistory(q))));
@@ -256,32 +312,27 @@ impl crate::ui::Ui {
         *out = v;
     }
 
+    /// The picked items, each as a [`Scope`] of its own, in list order (what adding them to a playlist adds, missing ones included).
+    pub fn selection_scopes(&self, ctx: &super::LibCtx<'_>) -> Vec<Scope> {
+        let Some(rows) = &self.lib.rows else { return Vec::new() };
+        let scope = |k: EntKind| {
+            Some(match k {
+                EntKind::Track { id, .. } => Scope::Track(id),
+                EntKind::Video { id, .. } => Scope::Video(id),
+                EntKind::Album(a) => Scope::Album(ctx.lib.albums().get(a)?.id),
+                EntKind::Artist(a) => Scope::Artist(ctx.lib.artists().get(a)?.id),
+                EntKind::Queue(q) => Scope::QueueItem(q),
+                EntKind::Playlist(p) => Scope::Playlist(p),
+                EntKind::PlEntry { pl, idx } => Scope::PlaylistEntry(pl, idx as u32),
+            })
+        };
+        self.lib.multi.indices().filter_map(|i| scope(rows.ents.get(i)?.kind)).collect()
+    }
+
     /// The tracks of the picked items, in list order: a song or video itself, every track of a picked album, artist or playlist,
     /// the track behind a queue row or playlist entry.
     pub(crate) fn selection_tracks(&self, ctx: &super::LibCtx<'_>, model: &UiModel) -> Vec<u32> {
-        let Some(rows) = &self.lib.rows else { return Vec::new() };
-        let mut ids = Vec::new();
-        for e in self.lib.multi.indices().filter_map(|i| rows.ents.get(i)) {
-            match e.kind {
-                EntKind::Track { id, .. } | EntKind::Video { id, .. } => ids.push(id),
-                EntKind::Album(ai) => {
-                    ids.extend(ctx.lib.albums().get(ai).map(|a| a.tracks.clone()).unwrap_or_default())
-                }
-                EntKind::Artist(ai) => {
-                    if let Some(a) = ctx.lib.artists().get(ai) {
-                        ids.extend(self.scope_tracks(Scope::Artist(a.id), ctx, model));
-                    }
-                }
-                EntKind::Playlist(p) => ids.extend(self.scope_tracks(Scope::Playlist(p), ctx, model)),
-                EntKind::Queue(q) => {
-                    ids.extend(model.playlist.iter().find(|x| x.id == q).and_then(|x| x.track))
-                }
-                EntKind::PlEntry { pl, idx } => {
-                    ids.extend(ctx.lib.playlist(pl).and_then(|p| p.entries.get(idx)).and_then(|x| x.track))
-                }
-            }
-        }
-        ids
+        self.selection_scopes(ctx).into_iter().flat_map(|s| self.scope_tracks(s, ctx, model)).collect()
     }
 
     /// A click on the selection-bar button at `r`: Add to playlist opens the playlists (and "New playlist…") at the button; the

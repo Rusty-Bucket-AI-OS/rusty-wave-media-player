@@ -178,6 +178,43 @@ pub struct Panel {
     pub parent_row: Option<usize>,
     /// Show a check gutter.
     pub gutter: bool,
+    /// Space above the first and below the last row.
+    pub pad: f32,
+}
+
+impl Panel {
+    /// Row `r` is on screen: a menu taller than the window scrolls, and only whole rows are drawn and react.
+    pub(crate) fn shows(&self, r: &RectF) -> bool {
+        r.y >= self.rect.y + self.pad - 0.5 && r.bottom() <= self.rect.bottom() - self.pad + 0.5
+    }
+
+    /// There are rows above and below what is shown (an arrow in the space there says so, and a click on it turns the page).
+    pub(crate) fn more(&self) -> (bool, bool) {
+        let shown = |r: Option<&RectF>| r.is_none_or(|r| self.shows(r));
+        (!shown(self.rows.first()), !shown(self.rows.last()))
+    }
+
+    /// Scroll the rows by `dy` (down is positive) as far as there are any. True if they moved.
+    fn scroll(&mut self, dy: f32) -> bool {
+        let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) else { return false };
+        let up = (self.rect.y + self.pad - first.y).max(0.0);
+        let down = (last.bottom() + self.pad - self.rect.bottom()).max(0.0);
+        let d = dy.clamp(-up, down);
+        for r in &mut self.rows {
+            r.y -= d;
+        }
+        d.abs() > 0.5
+    }
+
+    /// Scroll row `i` into view.
+    fn reveal(&mut self, i: usize) {
+        let Some(r) = self.rows.get(i).copied() else { return };
+        if r.y < self.rect.y + self.pad {
+            self.scroll(r.y - self.rect.y - self.pad);
+        } else if r.bottom() > self.rect.bottom() - self.pad {
+            self.scroll(r.bottom() + self.pad - self.rect.bottom());
+        }
+    }
 }
 
 /// The UI.
@@ -631,7 +668,7 @@ impl Ui {
     fn hit_test(&self, x: f32, y: f32, l: &Layout, model: &UiModel) -> Target {
         for (pi, p) in self.menu.iter().enumerate().rev() {
             if p.rect.contains(x, y) {
-                for (ri, r) in p.rows.iter().enumerate() {
+                for (ri, r) in p.rows.iter().enumerate().filter(|(_, r)| p.shows(r)) {
                     if r.contains(x, y) {
                         return Target::Menu(pi, ri);
                     }
@@ -733,6 +770,9 @@ impl Ui {
         }
         if self.lib_chrome() {
             if self.lib_tip_tick(now_us) {
+                redraw = true;
+            }
+            if self.drag_scroll_tick(dt, model) {
                 redraw = true;
             }
             // The equaliser bars and the text caret.
@@ -919,6 +959,7 @@ impl Ui {
                             self.last_scrub_emit = now_us;
                             out.push(Action::SeekFraction(f));
                         }
+                        Target::Menu(pi, usize::MAX) => self.menu_page(pi, y),
                         Target::Volume => {
                             self.drag = Some(Drag::Volume);
                             out.push(Action::SetVolume(self.volume_fraction(x, &l)));
@@ -1038,6 +1079,9 @@ impl Ui {
     }
 
     fn on_wheel(&mut self, dy: f32, model: &UiModel, out: &mut Vec<Action>) {
+        if self.menu_wheel(dy) {
+            return;
+        }
         if !model.has_media() {
             return;
         }
@@ -1189,12 +1233,29 @@ impl Ui {
             rows.push(RectF::new(0.0, y, w, row_h));
             y += row_h;
         }
-        Panel { items, rect: RectF::new(0.0, 0.0, w, y + pad), rows, hover: None, parent_row: None, gutter }
+        Panel {
+            items,
+            rect: RectF::new(0.0, 0.0, w, y + pad),
+            rows,
+            hover: None,
+            parent_row: None,
+            gutter,
+            pad,
+        }
     }
 
     fn place(&self, p: &mut Panel, x: f32, y: f32) {
         let (ww, wh) = (self.w as f32, self.h as f32);
         let m = 8.0 * self.scale;
+        // Taller than the window (many playlists): as tall as fits, and it scrolls.
+        if p.rect.h > wh - 2.0 * m {
+            p.rect.h = wh - 2.0 * m;
+            let arrow = 24.0 * self.scale;
+            for r in &mut p.rows {
+                r.y += arrow - p.pad;
+            }
+            p.pad = arrow;
+        }
         let px = x.min(ww - p.rect.w - m).max(m);
         let py = y.min(wh - p.rect.h - m).max(m);
         let (dx, dy) = (px - p.rect.x, py - p.rect.y);
@@ -1268,6 +1329,35 @@ impl Ui {
         self.menu.push(child);
     }
 
+    /// A press at `y` in menu panel `i` but on no row: on one of the arrows of a long menu it turns the page.
+    pub(crate) fn menu_page(&mut self, i: usize, y: f32) {
+        let p = &self.menu[i];
+        let page = (p.rect.h - 2.0 * p.pad) * 0.8;
+        if y < p.rect.y + p.pad {
+            self.menu_scroll(i, -page);
+        } else if y > p.rect.bottom() - p.pad {
+            self.menu_scroll(i, page);
+        }
+    }
+
+    fn menu_scroll(&mut self, i: usize, dy: f32) {
+        if self.menu[i].scroll(dy) {
+            self.menu.truncate(i + 1); // a submenu hangs off a row that has moved
+            self.menu[i].hover = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The wheel with a menu open scrolls the panel under the pointer (if it is taller than the window) and nothing behind it.
+    pub(crate) fn menu_wheel(&mut self, dy: f32) -> bool {
+        let at = self.pointer;
+        let Some(i) = self.menu.iter().rposition(|p| at.is_some_and(|(x, y)| p.rect.contains(x, y))) else {
+            return !self.menu.is_empty();
+        };
+        self.menu_scroll(i, dy);
+        true
+    }
+
     pub(crate) fn menu_key(&mut self, key: &Key, out: &mut Vec<Action>) {
         let last = self.menu.len() - 1;
         let n = self.menu[last].items.len();
@@ -1312,6 +1402,11 @@ impl Ui {
                 }
             }
             _ => {}
+        }
+        if let Some(p) = self.menu.last_mut() {
+            if let Some(h) = p.hover {
+                p.reveal(h);
+            }
         }
     }
 

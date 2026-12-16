@@ -19,9 +19,8 @@ mod draw;
 mod geom;
 mod input;
 mod menus;
+mod reorder;
 pub(crate) mod rows;
-// The selection bar and click wiring land next; until then some helpers are used only by tests.
-#[allow(dead_code)]
 pub(crate) mod selection;
 pub use selection::SelAction;
 mod snapshot;
@@ -107,6 +106,10 @@ pub enum Scope {
     List,
     /// The queue (to save it as a playlist).
     Queue,
+    /// One item of the queue (item id), which need not be in the library.
+    QueueItem(u32),
+    /// One entry of a saved playlist (playlist, index), which may be missing from the library.
+    PlaylistEntry(u32, u32),
     /// The multi-selected items of the list on screen, in list order (albums, artists and playlists give all their tracks).
     Selection,
 }
@@ -227,6 +230,29 @@ pub enum UiCommand {
     },
     /// The editor's Replace button: the app asks the host for a picture and answers with [`crate::Ui::set_tag_cover`].
     PickCover,
+    /// Queue rows were dragged (or stepped with the keyboard) to right before another item (`None`: to the end).
+    MoveQueue {
+        /// The queue items, in list order.
+        ids: Vec<u32>,
+        /// The item they go in front of.
+        before: Option<u32>,
+    },
+    /// Entries of a saved playlist were moved to right before the one at `before` (the length: to the end).
+    MovePlaylistEntries {
+        /// The playlist.
+        pl: u32,
+        /// Where the entries are now, ascending.
+        indices: Vec<usize>,
+        /// The entry they go in front of, counted before the move.
+        before: usize,
+    },
+    /// Saved playlists were moved within the list of playlists.
+    MovePlaylists {
+        /// The playlists, in list order.
+        ids: Vec<u32>,
+        /// The playlist they go in front of (`None`: to the end).
+        before: Option<u32>,
+    },
     /// The name prompt for renaming was confirmed.
     RenamePlaylist {
         /// The playlist.
@@ -362,7 +388,8 @@ pub(crate) enum LibDrag {
     },
     Seek,
     Volume,
-    /// A queue item or playlist entry being dragged to a new place.
+    /// A row of the queue, a playlist or the list of playlists being dragged (with the other picked ones) to the gap `to` (see
+    /// `reorder`).
     Reorder {
         from: usize,
         to: usize,
