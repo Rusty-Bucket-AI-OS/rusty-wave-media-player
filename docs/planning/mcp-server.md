@@ -5,7 +5,7 @@ interfaces the server reads).
 
 Owner: Rusty Wave coder · Status: protocol core in `crates/rvp-mcp`; desktop transport tools, socket and `--mcp` bridge behind the `mcp`
 feature (2026-12-03); queue, library, playlists and settings not wired ·
-Last updated: 2026-12-03
+Last updated: 2026-12-16
 
 ## 1. What it is
 
@@ -58,34 +58,92 @@ Also checked on the [tools page](https://modelcontextprotocol.io/specification/2
    Every request needs `Authorization: Bearer <token>`; `Origin` headers other than none/loopback are rejected (DNS
    rebinding). The header and status details follow the spec's streamable-HTTP page *(verify before building)*.
 
-## 4. Tools
+## 4. Tools (design proposal 2, 2026-12-16: to agree with Rusty Bucket, not built)
 
-All arguments are validated in `rvp-mcp` before the player sees them (a bad value never reaches the player); seconds are numbers, volume is 0..=1.
+This replaces the tool names that `crates/rvp-mcp/src/tools.rs` has today; until it is agreed, the code keeps the old ones.
 
-| Tool | Arguments | Does |
+**Defined once.** `rvp-mcp` holds one table (name, description, class, input schema, output schema) and one handler per tool over
+the `Player` trait. Two adapters use it and add nothing of their own:
+
+| Where | Adapter | Name the agent sees |
 | --- | --- | --- |
-| `play`, `pause`, `toggle`, `next`, `prev` | none | Transport |
-| `seek` | `seconds` >= 0 | Absolute seek |
-| `volume` | `level` 0..=1 | Set the volume |
-| `shuffle` | `on` bool | Shuffle |
-| `repeat` | `mode` off/all/one | Repeat |
-| `now_playing` | none | Item, position, duration, state, volume, shuffle, repeat |
-| `queue_get` | none | Queue and current index |
-| `queue_add`, `queue_play_next` | `id` or `path` | Enqueue at the end or next |
-| `queue_remove` | `index` | Remove one entry |
-| `queue_clear` | none | Empty the queue |
-| `library_search` | `kind` track/album/artist/video, `query`, `limit` 1..=200 (25) | Search |
-| `play_item` | `id` or `path` | Replace the queue and play |
-| `playlists_list` | none | All playlists |
-| `playlist_get` | `id` | One playlist |
-| `playlist_create` | `name` | New playlist, returns `{id}` |
-| `playlist_add` | `playlist`, `id` or `path` | Append |
-| `settings_get`, `settings_set` | `key` (allowlist), `value` | Read/write a safe setting |
+| Rusty Bucket | The table becomes the manifest's `[[mcp.tool]]` entries (a test compares the two); the `McpCall` event runs the handler | `app.rusty-wave.<tool>` |
+| Anywhere else | Our own MCP server: `rusty-wave --mcp` and the control socket (section 3) | `<tool>` |
 
-Settings allowlist: the app's audio settings, with their own field names (`rvp_core::settings::AudioSettings`, stored
-under `settings/audio`): `crossfade` (bool), `crossfade_secs` (2..=10), `auto_level` (bool), `target_lufs`
-(-23..=-10), `level_mode` (`track` or `album`), `echo_skip` (bool). Never exposed: library folders, update channel, signing keys, file associations, anything
-that writes outside the app's data dir.
+**Style** (Rusty Bucket's shared style): `verb_noun` names; every schema has `additionalProperties: false`; each description ends
+with its risk; the result is text first, and the same JSON as `structuredContent`.
+
+**Classes.** *Read* changes nothing. *Change* can be put back by another call. *Destructive* loses something. In Rusty Bucket, *Read*
+is allowed by default, and the other two need the person's grant.
+
+| Tool | Class | Input (`?` = optional) | Output |
+| --- | --- | --- | --- |
+| `get_now_playing` | Read | none | `NowPlaying` |
+| `get_queue` | Read | `offset?`, `limit?` | `{entries: [{entry_id, item: Item}], current_entry_id: string or null, total}` |
+| `search_library` | Read | `kind`: `track`, `album`, `artist` or `video`; `query`: 1 to 200 characters; `offset?`, `limit?` | `{items: [Item], total}` |
+| `list_playlists` | Read | `offset?`, `limit?` | `{playlists: [{playlist_id, name, item_count, duration_s}], total}` |
+| `get_playlist` | Read | `playlist_id`, `offset?`, `limit?` | `{playlist_id, name, items: [Item], total}` |
+| `list_outputs` | Read | none | `{outputs: [{output_id, name, is_default, in_use}], chosen: {output_id, name, is_present} or null}` |
+| `get_settings` | Read | none | `Settings` |
+| `control_playback` | Change | `action`: `play`, `pause`, `toggle`, `next` or `previous` | `NowPlaying` |
+| `seek_playback` | Change | `position_s`: number, 0 or more | `NowPlaying` |
+| `set_volume` | Change | `level`: number, 0 to 1 | `NowPlaying` |
+| `set_play_mode` | Change | `shuffle?`: boolean; `repeat?`: `off`, `all` or `one`; at least one | `NowPlaying` |
+| `add_to_queue` | Change | `item_ids`: 1 to 100; `position?`: `end` (default) or `next` | `{entry_ids: [string], total}` |
+| `remove_from_queue` | Change | `entry_ids`: 1 to 100 | `{removed, total}` |
+| `create_playlist` | Change | `name`: 1 to 200 characters; `item_ids?`: up to 100 | `{playlist_id, name, item_count}` |
+| `add_to_playlist` | Change | `playlist_id`; `item_ids`: 1 to 100 | `{playlist_id, name, item_count}` |
+| `choose_output` | Change | `output_id`: string, or `null` for the system default | Same as `list_outputs` |
+| `change_settings` | Change | Any keys of `Settings`, at least one | `Settings` |
+| `play_items` | Destructive: replaces the queue | `item_ids`: 1 to 100; `start_index?` | `NowPlaying` |
+| `clear_queue` | Destructive: empties the queue | none | `{total}` |
+
+Shared shapes (a field that is unknown is `null`, never left out):
+
+```json
+{
+  "Item": {
+    "item_id": "string", "kind": "track | album | artist | video", "title": "string",
+    "artist": "string | null", "album": "string | null", "duration_s": "number | null",
+    "is_available": "boolean (false: its folder is not connected)"
+  },
+  "NowPlaying": {
+    "state": "stopped | buffering | playing | paused", "item": "Item | null",
+    "entry_id": "string | null", "position_s": "number", "duration_s": "number | null",
+    "volume": "number 0..1", "shuffle": "boolean", "repeat": "off | all | one"
+  },
+  "Settings": {
+    "crossfade": "boolean", "crossfade_secs": "number 2..10", "auto_level": "boolean",
+    "target_lufs": "number -23..-10", "level_mode": "track | album", "echo_skip": "boolean"
+  }
+}
+```
+
+Rules the schemas cannot say:
+
+- Every id is an opaque string: take it from a result, never build one. `entry_id` names one place in the queue (the same song can
+  be queued twice) and stays right when the queue moves, which an index does not.
+- `item_ids` takes tracks, videos, albums and artists; an album or artist stands for all its tracks in album order. At most 1,000
+  tracks come out of one call, otherwise it is refused whole. One unknown id also refuses the call whole.
+- `limit` is 1 to 200, 25 by default; `total` is the count before paging.
+- A command is answered once the app has taken it, so `state` may still be `buffering`.
+
+**Left out on purpose:** file paths (in and out), so no tool needs a file power in Rusty Bucket, and a path never reaches an agent;
+deleting playlists, media or library folders; tag editing; updates; anything that runs a program.
+
+**What changes from the first version:** `play`, `pause`, `toggle`, `next` and `prev` become `control_playback`; `shuffle` and
+`repeat` become `set_play_mode`; `queue_add` and `queue_play_next` become `add_to_queue`; `play_item` becomes `play_items`; the
+`path` argument goes; output schemas, `list_outputs` and `choose_output` are new.
+
+**To agree with Rusty Bucket:**
+
+1. Does `[[mcp.tool]]` carry an output schema, and a third class (*Destructive*), or only read-only and changing? Default: both;
+   if not, *Destructive* counts as changing.
+2. What `McpCall` carries (call id, tool name, arguments as JSON text), how the app answers, the size limit of an answer and the
+   time allowed. Our answers stay under 64 KB *(estimate: 200 items)*.
+3. `app.rusty-wave.<tool>`: our manifest's app id is `io.github.unicorntearsproject.RustyWave`, so `rusty-wave` has to be an alias.
+   Where is it declared?
+4. A call that starts the app: is its window shown? Default: yes, as a normal start, and nothing plays until a tool says so.
 
 ## 5. Resources
 
