@@ -1,4 +1,4 @@
-//! The function set is the one the App API pages (draft v0.3) document: `app-api-reference.md` (System, Threads, Canvas, Theme),
+//! The function set is the one the App API pages (draft v0.3, and the device calls of v0.19) document: `app-api-reference.md` (System, Threads, Canvas, Theme),
 //! `app-api-events.md` (Waiting), `app-api-media.md` (Video, Audio, Now playing, Visualizer, Library) and `app-api-files.md`
 //! (Key-value store, Files). Written out by hand from those tables, so a change on either side shows up here.
 #![cfg(feature = "inspect")]
@@ -50,6 +50,10 @@ const DOCUMENTED: &[&str] = &[
     "audio_pause",
     "audio_volume",
     "audio_close",
+    // Devices (v0.19)
+    "device_list",
+    "device_choose",
+    "device_chosen",
     // Now playing
     "now_playing_metadata",
     "now_playing_playback",

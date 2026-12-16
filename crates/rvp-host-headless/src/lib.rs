@@ -477,6 +477,8 @@ pub struct UiHost {
     pub stable: bool,
     /// When set, the host offers update and app-menu services (scripted by the test).
     pub services: Option<rvp_host::ScriptedServices>,
+    /// When set, the host lets the app choose its sound output (plugged and unplugged by the test).
+    pub outputs: Option<rvp_host::ScriptedOutputs>,
     /// When set, the host can fetch pages (scripted by the test).
     pub net: Option<rvp_host::ScriptedNet>,
     /// When set, the host can replace library files (a [`FsWriter`], or a scripted one).
@@ -549,6 +551,7 @@ impl UiHost {
             presents: 0,
             stable: true,
             services: None,
+            outputs: None,
             net: None,
             writer: None,
             links: false,
@@ -603,6 +606,9 @@ impl Host for UiHost {
     }
     fn net(&mut self) -> Option<&mut dyn rvp_host::Net> {
         self.net.as_mut().map(|n| n as &mut dyn rvp_host::Net)
+    }
+    fn outputs(&mut self) -> Option<&mut dyn rvp_host::OutputDevices> {
+        self.outputs.as_mut().map(|o| o as &mut dyn rvp_host::OutputDevices)
     }
     fn app_services(&mut self) -> Option<&mut dyn rvp_host::AppServices> {
         self.services.as_mut().map(|s| s as &mut dyn rvp_host::AppServices)

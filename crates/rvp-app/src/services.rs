@@ -56,6 +56,10 @@ pub struct AppSettings {
     pub rail_collapsed: bool,
     /// Now playing shows a song's album art (else the visualizer).
     pub song_art: bool,
+    /// The output device chosen last and its name, to name it while it is unplugged (the host keeps the choice itself).
+    pub output_id: String,
+    /// See `output_id`.
+    pub output_name: String,
 }
 
 /// `15 s`, `1 min`, `10 min`.
@@ -78,6 +82,8 @@ impl Default for AppSettings {
             history_paused: false,
             rail_collapsed: false,
             song_art: false,
+            output_id: String::new(),
+            output_name: String::new(),
         }
     }
 }
@@ -102,7 +108,7 @@ impl AppSettings {
     /// The text to keep.
     pub fn to_text(&self) -> String {
         format!(
-            "rvp-app-settings 1\nauto_check={}\nlast_check={}\nskipped={}\nintegration={}\ndefault_player={}\ntooltips={}\nviz_cycle={}\nviz_random={}\nviz_secs={}\nhistory_paused={}\nrail_collapsed={}\nnow_playing_songs={}\n",
+            "rvp-app-settings 1\nauto_check={}\nlast_check={}\nskipped={}\nintegration={}\ndefault_player={}\ntooltips={}\nviz_cycle={}\nviz_random={}\nviz_secs={}\nhistory_paused={}\nrail_collapsed={}\nnow_playing_songs={}\noutput_id={}\noutput_name={}\n",
             self.auto_check as u8,
             self.last_check,
             self.skipped.replace(['\n', '\r'], ""),
@@ -115,6 +121,8 @@ impl AppSettings {
             self.history_paused as u8,
             self.rail_collapsed as u8,
             if self.song_art { "art" } else { "visualizer" },
+            self.output_id.replace(['\n', '\r'], ""),
+            self.output_name.replace(['\n', '\r'], " "),
         )
     }
 
@@ -138,6 +146,8 @@ impl AppSettings {
                 "viz_random" => s.viz_random = v.trim() == "1",
                 "history_paused" => s.history_paused = v.trim() == "1",
                 "rail_collapsed" => s.rail_collapsed = v.trim() == "1",
+                "output_id" => s.output_id = v.to_string(),
+                "output_name" => s.output_name = v.to_string(),
                 "now_playing_songs" => s.song_art = v.trim() == "art",
                 "viz_secs" => {
                     // Only the offered lengths (a hand-edited file cannot make it flicker); anything else is the default.
@@ -163,6 +173,8 @@ enum Screen {
     Theme,
     /// "Set as default media player": the checklist of media types (`true` for the first-run offer, which can be declined for good).
     Default(bool),
+    /// Which device to play on.
+    Output,
     /// "Clear history?": the question before the play history is wiped.
     ClearHistory,
 }
@@ -181,6 +193,7 @@ enum Btn {
     ClearHistoryYes,
     // The Settings dialog.
     OpenAudio,
+    OpenOutput,
     OpenTheme,
     OpenDefault,
     ToggleMenu,
@@ -205,6 +218,8 @@ enum Tog {
     Tooltips,
     VizCycle,
     HistoryPause,
+    /// Row `n` of the audio outputs.
+    Output(usize),
     /// Media type `n` of [`MEDIA_TYPES`] in the default-player checklist.
     Type(usize),
 }
@@ -245,11 +260,15 @@ pub(crate) struct Services {
     buttons: Vec<Btn>,
     toggles: Vec<Tog>,
     /// A message for the dialog from the user's last action (an error from the host).
-    notice: Option<String>,
+    pub(crate) notice: Option<String>,
     /// The Settings button whose page is open (or was just left): where the keyboard goes when Settings is shown again.
     settings_focus: Option<Btn>,
     /// The Updates page was opened from Settings (so it has a Back control).
     update_from_settings: bool,
+    /// The sound outputs, where the host lets the app choose one.
+    pub(crate) outputs: Option<crate::outputs::Outputs>,
+    /// They were read for the first time.
+    pub(crate) outputs_read: bool,
 }
 
 fn percent(done: u64, total: u64) -> u16 {
@@ -275,6 +294,7 @@ impl App {
                 self.svc.settings = s;
             }
         }
+        self.outputs_tick(host);
         let Some(svc) = host.app_services() else {
             self.svc.cache.present = false;
             return;
@@ -413,7 +433,7 @@ impl App {
         let screen = self.svc.screen?;
         // Settings and what hangs off it work without the host's services (the audio and theme parts do); the rest needs them.
         if !self.svc.cache.present
-            && !matches!(screen, Screen::Settings | Screen::Theme | Screen::ClearHistory)
+            && !matches!(screen, Screen::Settings | Screen::Theme | Screen::Output | Screen::ClearHistory)
         {
             self.svc.screen = None;
             return None;
@@ -459,6 +479,17 @@ impl App {
                 spec.buttons.push(DialogButton::new("Cancel", false));
                 buttons.push(Btn::Close);
             }
+            Screen::Output => {
+                if let Some(o) = &self.svc.outputs {
+                    o.fill(&mut spec);
+                }
+                toggles.extend((0..spec.toggles.len()).map(Tog::Output));
+                if let Some(n) = &self.svc.notice {
+                    spec.body.push(n.clone());
+                }
+                spec.buttons.push(DialogButton::new("Close", true));
+                buttons.push(Btn::Close);
+            }
             Screen::Settings => {
                 spec.title = "Settings".into();
                 let ver = if c.version.is_empty() {
@@ -475,6 +506,9 @@ impl App {
                     buttons.push(kind);
                 };
                 add("Audio settings\u{2026}", false, Btn::OpenAudio);
+                if let Some(o) = &self.svc.outputs {
+                    add(&o.button(), false, Btn::OpenOutput);
+                }
                 add("Theme\u{2026}", false, Btn::OpenTheme);
                 let st = &self.svc.settings;
                 add(
@@ -863,6 +897,13 @@ impl App {
                 self.refresh_model(now);
                 return;
             }
+            Btn::OpenOutput => {
+                self.svc.settings_focus = Some(Btn::OpenOutput);
+                self.svc.notice = None;
+                self.svc.screen = Some(Screen::Output);
+                self.refresh_model(now);
+                return;
+            }
             Btn::OpenTheme => {
                 self.svc.settings_focus = Some(Btn::OpenTheme);
                 self.svc.notice = None;
@@ -945,6 +986,7 @@ impl App {
             | Btn::VizOrder
             | Btn::VizTime
             | Btn::OpenAudio
+            | Btn::OpenOutput
             | Btn::OpenTheme
             | Btn::ThemePreview
             | Btn::ThemeApply
@@ -1032,6 +1074,7 @@ impl App {
                 self.toggle_integration(host, now);
                 // A failure shows as a toast; the switch follows what the host says next tick.
             }
+            Tog::Output(i) => self.choose_output(host, i, now),
             Tog::Type(i) => {
                 if let Some(b) = self.svc.default_checked.get_mut(i) {
                     *b = !*b;
@@ -1046,7 +1089,7 @@ impl App {
     pub(crate) fn dialog_back(&mut self, now: Timestamp) {
         match self.svc.screen {
             Some(Screen::Theme) => self.theme_closed(),
-            Some(Screen::Default(_) | Screen::Update) => {}
+            Some(Screen::Default(_) | Screen::Update | Screen::Output) => {}
             _ => return,
         }
         self.svc.notice = None;

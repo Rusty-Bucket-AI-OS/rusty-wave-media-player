@@ -14,6 +14,7 @@ extern crate std;
 mod history;
 mod library;
 pub mod messages;
+mod outputs;
 mod restore;
 mod services;
 mod setup;

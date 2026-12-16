@@ -84,7 +84,7 @@ fn wakes_coalesce_and_missing_functions_answer_unsupported() {
     unsafe {
         assert_eq!(sys::bar_command(b"x".as_ptr(), 1, b"y".as_ptr(), 1), err::UNSUPPORTED);
         assert_eq!(sys::theme_get(std::ptr::null_mut(), 0), err::UNSUPPORTED);
-        assert_eq!(sys::api_version(), 3);
+        assert_eq!(sys::api_version(), sys::API_MINOR);
     }
 }
 
