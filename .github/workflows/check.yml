@@ -55,4 +55,10 @@ jobs:
         env:
           RVP_REQUIRE_DESKTOP_TESTS: '1'
         run: dbus-run-session -- xvfb-run -a cargo test --workspace
+      # The MCP server is a build feature the workspace run does not turn on.
+      - run: cargo clippy -p rvp-host-desktop --features mcp --all-targets -- -D warnings
+      - name: MCP tests
+        run: |
+          cargo test -p rvp-host-desktop --features mcp --lib mcp
+          cargo test -p rvp-host-desktop --features mcp --test mcp
       - run: cargo xtask check

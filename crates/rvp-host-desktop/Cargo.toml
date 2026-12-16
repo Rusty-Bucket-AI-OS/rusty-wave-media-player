@@ -39,8 +39,18 @@ png = "0.18"
 # The clipboard, for pasting a link or a style sheet into the theme dialog and the search box (text only: no image support compiled in).
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
+# The MCP server for AI agents (`mcp` feature, off by default): see docs/planning/mcp-server.md.
+rvp-mcp = { path = "../rvp-mcp", optional = true }
+
+[features]
+mcp = ["dep:rvp-mcp"]
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Foundation"] }
+
+[dev-dependencies]
+# Reading the MCP replies in tests/mcp.rs (MIT OR Apache-2.0; already in the tree).
+serde_json = "1"
 
 [build-dependencies]
 embed-resource = "3"
@@ -48,6 +58,10 @@ embed-resource = "3"
 [[bin]]
 name = "rusty-wave"
 path = "src/main.rs"
+
+[[test]]
+name = "mcp"
+required-features = ["mcp"]
 
 # ---- packages (`cargo xtask dist deb` and `rpm` run these against the tree `cargo xtask dist stage` makes) ----------------------------
 [package.metadata.deb]

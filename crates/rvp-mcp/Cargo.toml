@@ -1,0 +1,19 @@
+[package]
+name = "rvp-mcp"
+description = "Rusty Wave: Model Context Protocol server so AI agents can control the desktop player (std, desktop hosts only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rvp-app.workspace = true
+rvp-core.workspace = true
+rvp-player.workspace = true
+# JSON-RPC 2.0 messages (MIT OR Apache-2.0; already in the tree through rvp-update).
+serde_json = "1"

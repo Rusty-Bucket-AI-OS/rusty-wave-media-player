@@ -262,7 +262,7 @@ impl App {
         }
     }
 
-    fn lib_save_playlists<H: Host<Video = FrameSink>>(&mut self, host: &mut H) {
+    pub(crate) fn lib_save_playlists<H: Host<Video = FrameSink>>(&mut self, host: &mut H) {
         if self.lib.lib.playlists_dirty() {
             let bytes = self.lib.lib.save_playlists();
             rvp_core::task::block_on(host.storage().store(PLAYLISTS_KEY, &bytes));
