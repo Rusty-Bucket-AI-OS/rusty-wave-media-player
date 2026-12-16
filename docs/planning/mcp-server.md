@@ -58,16 +58,17 @@ Also checked on the [tools page](https://modelcontextprotocol.io/specification/2
    Every request needs `Authorization: Bearer <token>`; `Origin` headers other than none/loopback are rejected (DNS
    rebinding). The header and status details follow the spec's streamable-HTTP page *(verify before building)*.
 
-## 4. Tools (design proposal 2, 2026-12-16: to agree with Rusty Bucket, not built)
+## 4. Tools (design 2, agreed with Rusty Bucket 2026-12-16)
 
-This replaces the tool names that `crates/rvp-mcp/src/tools.rs` has today; until it is agreed, the code keeps the old ones.
+This replaces the tool names of the first version in `crates/rvp-mcp/src/tools.rs`. Our own server is being built to it; the Rusty Bucket
+adapter comes later.
 
 **Defined once.** `rvp-mcp` holds one table (name, description, class, input schema, output schema) and one handler per tool over
 the `Player` trait. Two adapters use it and add nothing of their own:
 
 | Where | Adapter | Name the agent sees |
 | --- | --- | --- |
-| Rusty Bucket | The table becomes the manifest's `[[mcp.tool]]` entries (a test compares the two); the `McpCall` event runs the handler | `app.rusty-wave.<tool>` |
+| Rusty Bucket | The table becomes the manifest's `[[mcp.tool]]` entries (a test compares the two); the `McpCall` event runs the handler | `app.rusty_wave.<tool>` |
 | Anywhere else | Our own MCP server: `rusty-wave --mcp` and the control socket (section 3) | `<tool>` |
 
 **Style** (Rusty Bucket's shared style): `verb_noun` names; every schema has `additionalProperties: false`; each description ends
@@ -135,15 +136,15 @@ deleting playlists, media or library folders; tag editing; updates; anything tha
 `repeat` become `set_play_mode`; `queue_add` and `queue_play_next` become `add_to_queue`; `play_item` becomes `play_items`; the
 `path` argument goes; output schemas, `list_outputs` and `choose_output` are new.
 
-**To agree with Rusty Bucket:**
+**Agreed with Rusty Bucket (2026-12-16).** RB builds its side after its Phase 10; our adapter comes after that, against what RB
+publishes.
 
-1. Does `[[mcp.tool]]` carry an output schema, and a third class (*Destructive*), or only read-only and changing? Default: both;
-   if not, *Destructive* counts as changing.
-2. What `McpCall` carries (call id, tool name, arguments as JSON text), how the app answers, the size limit of an answer and the
-   time allowed. Our answers stay under 64 KB *(estimate: 200 items)*.
-3. `app.rusty-wave.<tool>`: our manifest's app id is `io.github.unicorntearsproject.RustyWave`, so `rusty-wave` has to be an alias.
-   Where is it declared?
-4. A call that starts the app: is its window shown? Default: yes, as a normal start, and nothing plays until a tool says so.
+1. `[[mcp.tool]]` gets an optional `outputSchema` and three classes: read, change and destructive. `play_items` and `clear_queue`
+   stay destructive.
+2. The `McpCall` event carries the call id, the tool name and the arguments as JSON bytes. The app answers with
+   `mcp_reply(call_id, JSON content, is_error)`: at most 256 KiB, within 30 s.
+3. The manifest field `mcp.name = "rusty_wave"` names the app, so the tools are `app.rusty_wave.<tool>`.
+4. A call that starts the app starts it normally, with its window shown. Nothing plays until a tool asks for it.
 
 ## 5. Resources
 
