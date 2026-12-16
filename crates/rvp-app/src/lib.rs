@@ -145,6 +145,8 @@ pub struct App {
     /// The echo of the song just skipped, handed to the next session `start` makes.
     skip_throw: Option<rvp_core::echo::Throw>,
     can_quit: bool,
+    /// AI agents: `None` when the host does not listen for them, else whether one is connected.
+    agents: Option<bool>,
     force_draw: bool,
     last_drawn: Option<UiModel>,
     last_has_media: bool,
@@ -244,6 +246,7 @@ impl App {
             audio_notes_off: false,
             skip_throw: None,
             can_quit: false,
+            agents: None,
             force_draw: true,
             last_drawn: None,
             last_has_media: false,
@@ -322,6 +325,11 @@ impl App {
     /// Fullscreen state changed outside the app (the browser's own Esc handling).
     pub fn set_fullscreen_state(&mut self, on: bool) {
         self.fullscreen = on;
+    }
+
+    /// The host listens for AI agents (`docs/planning/mcp-server.md`); `connected` shows the sign in the window.
+    pub fn set_agents(&mut self, connected: bool) {
+        self.agents = Some(connected);
     }
 
     /// Draw everything again on the next tick (a window that was uncovered, a new surface).

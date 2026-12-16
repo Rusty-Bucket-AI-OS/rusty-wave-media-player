@@ -56,6 +56,9 @@ impl Ui {
                 self.draw_bar(fb, &l, model);
             }
         }
+        // It goes with the controls while something plays; without them on screen (welcome, error) it stays.
+        let bare = !model.has_media() || model.state == MediaState::Failed;
+        self.draw_agent_sign(fb, model, (l.w, 0.0), if bare { 1.0 } else { self.controls_alpha });
         self.draw_toast(fb, &l);
         self.draw_tooltip(fb, &l, model);
         self.draw_audio_panel(fb, model);

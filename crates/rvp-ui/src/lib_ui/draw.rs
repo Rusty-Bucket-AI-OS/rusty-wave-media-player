@@ -361,6 +361,9 @@ impl Ui {
             let a = if view == View::Visualizer { self.controls_alpha } else { 1.0 };
             self.draw_lib_bar(fb, &g, model, ctx, a);
         }
+        let full = view == View::Visualizer;
+        let top = if g.m.phone && !full { g.m.header.bottom() } else { 0.0 };
+        self.draw_agent_sign(fb, model, (g.m.w, top), if full { self.controls_alpha } else { 1.0 });
         // A phone's rail is a drawer over everything, the bar included, with the content dimmed beside it.
         if g.m.phone && g.m.rail.w > 0.0 && view != View::Visualizer {
             fb.fill_rect_paint(RectF::new(0.0, 0.0, g.m.w, g.m.h), Paint::Solid(t::ink_900()), 0.62);

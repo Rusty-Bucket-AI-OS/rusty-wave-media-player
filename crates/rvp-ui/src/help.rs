@@ -247,6 +247,9 @@ pub fn help_tips(app: &AppModel) -> Vec<&'static str> {
         "Search with / and leave it with Esc: you land where you were.",
         "Drag a file onto the window to play it; drop several to queue them.",
     ];
+    if app.agents.is_some() {
+        v.push("\u{201c}Agent connected\u{201d} at the top right means an AI agent you set up can control the player right now.");
+    }
     if app.quit {
         v.push("Ctrl+Q quits (Cmd+Q on a Mac).");
     }
