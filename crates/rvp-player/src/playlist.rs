@@ -41,6 +41,33 @@ impl Repeat {
     }
 }
 
+/// Take the items `moving` picks out of `order` and put them back as one block, in their order: right before `before`, else at the end;
+/// never in front of `first`. Returns whether the order changed.
+fn move_block(
+    order: &mut Vec<u32>,
+    moving: &dyn Fn(u32) -> bool,
+    before: Option<u32>,
+    first: Option<u32>,
+) -> bool {
+    let old = order.clone();
+    // Dropped in front of an item that moves too: the place is that of the next one that stays.
+    let anchor = match before {
+        Some(b) => {
+            let Some(at) = old.iter().position(|&x| x == b) else { return false };
+            old[at..].iter().copied().find(|&x| !moving(x))
+        }
+        None => None,
+    };
+    let block: Vec<u32> = old.iter().copied().filter(|&x| moving(x)).collect();
+    order.retain(|&x| !moving(x));
+    let mut at = anchor.and_then(|a| order.iter().position(|&x| x == a)).unwrap_or(order.len());
+    if first.is_some() && anchor == first {
+        at += 1;
+    }
+    order.splice(at..at, block);
+    *order != old
+}
+
 /// The list, its play order and the current position in it.
 #[derive(Debug, Clone, Default)]
 pub struct Playlist {
@@ -369,9 +396,68 @@ impl Playlist {
         self.rev = self.rev.wrapping_add(1);
         self.wrap_order = None;
         let cur = self.current_id();
+        let block = self.next_block();
         let moved = self.order.remove(o);
         self.order.insert(j, moved);
+        self.after_reorder(cur, &block, &|x| x == id);
+    }
+
+    /// Move `ids` as one block, in the order they play, to right before item `before` (`None`: to the end of what the queue shows), as a
+    /// drop of dragged rows does. The current item never moves and nothing is put in front of it: it goes on playing and what was dropped
+    /// above it plays next. Ids that are not in the queue are ignored. Returns whether anything changed.
+    pub fn move_items(&mut self, ids: &[u32], before: Option<u32>) -> bool {
+        let cur = self.current_id();
+        // On the last item of a shuffled round with repeat all, the queue shows the round to come: that is what is rearranged.
+        if let Some(mut w) = self.wrap_order.take() {
+            let changed = move_block(&mut w, &|id| ids.contains(&id) && Some(id) != cur, before, None);
+            if w.first().copied() == cur && w.len() > 1 {
+                w.swap(0, 1); // the item that ends this round does not start the next one
+            }
+            self.wrap_order = Some(w);
+            if changed {
+                self.rev = self.rev.wrapping_add(1);
+            }
+            return changed;
+        }
+        let moving = |id: u32| ids.contains(&id) && Some(id) != cur;
+        let block = self.next_block();
+        let mut order = core::mem::take(&mut self.order);
+        // The end of the queue as shown: with repeat all, the items already played follow the rest, up to the current one.
+        let end_before = cur.filter(|_| self.repeat == Repeat::All && before.is_none() && !self.shuffle);
+        let changed = if end_before.is_some() {
+            move_block(&mut order, &moving, end_before, None)
+        } else {
+            move_block(&mut order, &moving, before, cur)
+        };
+        self.order = order;
+        if !changed {
+            return false;
+        }
+        self.rev = self.rev.wrapping_add(1);
+        self.after_reorder(cur, &block, &moving);
+        true
+    }
+
+    /// The "play next" items still waiting, in the order they play.
+    fn next_block(&self) -> Vec<u32> {
+        let Some(t) = self.next_tail.and_then(|t| self.order.iter().position(|&x| x == t)) else {
+            return Vec::new();
+        };
+        let from = self.pos.map_or(0, |p| p + 1);
+        self.order.get(from..=t).map(<[u32]>::to_vec).unwrap_or_default()
+    }
+
+    /// The play order was rearranged (`moving` items, with `block` the "play next" items before that): keep the current item current, the
+    /// "play next" block ending where its items do, and the list in step.
+    fn after_reorder(&mut self, cur: Option<u32>, block: &[u32], moving: &dyn Fn(u32) -> bool) {
         self.pos = cur.and_then(|c| self.order.iter().position(|&x| x == c));
+        // The block ends at its last item that stayed, or further on at those of its items moved right behind that one. An item taken out
+        // of it no longer holds a place for later "play next"s.
+        let from = self.pos.map_or(0, |p| p + 1);
+        let ahead = &self.order[from.min(self.order.len())..];
+        let stayed = ahead.iter().rposition(|x| block.contains(x) && !moving(*x)).map_or(0, |i| i + 1);
+        let n = stayed + ahead[stayed..].iter().take_while(|x| block.contains(x)).count();
+        self.next_tail = n.checked_sub(1).map(|i| ahead[i]);
         if !self.shuffle {
             let mut items = core::mem::take(&mut self.items);
             items.sort_by_key(|it| self.order.iter().position(|&x| x == it.id));
@@ -844,5 +930,129 @@ mod tests {
             list_before,
             "the list keeps its order"
         );
+    }
+
+    /// A playlist of `n` items (ids 1 to n) standing on item `cur`.
+    fn standing(n: u32, cur: u32) -> Playlist {
+        let mut p = Playlist::new();
+        for i in 1..=n {
+            p.add(&alloc::format!("{i}"), "s");
+        }
+        assert!(p.set_current(cur));
+        p
+    }
+
+    /// Every item `next` visits from here on, without repeat.
+    fn walk(p: &Playlist) -> Vec<u32> {
+        let mut q = p.clone();
+        let mut v = alloc::vec![q.current_id().unwrap()];
+        while let Some(id) = q.next() {
+            v.push(id);
+        }
+        v
+    }
+
+    #[test]
+    fn a_block_of_items_moves_together_and_the_current_one_stays() {
+        let mut p = standing(6, 2);
+        let rev = p.revision();
+        // Picked in any order, they keep the order they play in.
+        assert!(p.move_items(&[6, 4], Some(3)));
+        assert_ne!(p.revision(), rev);
+        assert_eq!(p.play_view(), [2, 4, 6, 3, 5]);
+        assert_eq!(walk(&p), p.play_view());
+        assert_eq!(p.current_id(), Some(2));
+        assert_eq!(
+            p.items().iter().map(|i| i.id).collect::<Vec<_>>(),
+            [1, 2, 4, 6, 3, 5],
+            "the list follows"
+        );
+        // To the end; in front of an item that moves along; in front of the current one (it plays next then).
+        assert!(p.move_items(&[4], None));
+        assert_eq!(p.play_view(), [2, 6, 3, 5, 4]);
+        assert!(p.move_items(&[3, 4], Some(3)));
+        assert_eq!(p.play_view(), [2, 6, 3, 4, 5]);
+        assert!(p.move_items(&[5], Some(2)));
+        assert_eq!(p.play_view(), [2, 5, 6, 3, 4]);
+        // The current item does not move, alone or with others; a move to where they are, or of nothing known, changes nothing.
+        assert!(!p.move_items(&[2], None));
+        assert!(p.move_items(&[2, 5], None));
+        assert_eq!(p.play_view(), [2, 6, 3, 4, 5]);
+        let rev = p.revision();
+        assert!(!p.move_items(&[6], Some(3)));
+        assert!(!p.move_items(&[99], None));
+        assert!(!p.move_items(&[3], Some(99)));
+        assert_eq!((p.revision(), p.play_view()), (rev, alloc::vec![2, 6, 3, 4, 5]));
+    }
+
+    #[test]
+    fn a_shuffled_queue_is_rearranged_in_its_play_order_only() {
+        let mut p = standing(6, 1);
+        p.set_shuffle(true, 7);
+        let v = p.play_view();
+        let list: Vec<u32> = p.items().iter().map(|i| i.id).collect();
+        assert!(p.move_items(&[v[5]], Some(v[1])));
+        assert_eq!(p.play_view(), [v[0], v[5], v[1], v[2], v[3], v[4]]);
+        assert_eq!(walk(&p), p.play_view());
+        assert_eq!(p.items().iter().map(|i| i.id).collect::<Vec<_>>(), list, "the unshuffled list is kept");
+    }
+
+    #[test]
+    fn with_repeat_all_the_wrap_is_rearranged_as_it_is_shown() {
+        let mut p = standing(5, 3);
+        p.set_repeat(Repeat::All);
+        assert_eq!(p.play_view(), [3, 4, 5, 1, 2]);
+        assert!(p.move_items(&[4], None));
+        assert_eq!(p.play_view(), [3, 5, 1, 2, 4], "the end is after the items already played");
+        assert!(p.move_items(&[2], Some(5)));
+        assert_eq!(p.play_view(), [3, 2, 5, 1, 4]);
+        // Shuffled, on the last item: the round to come.
+        let mut p = standing(5, 1);
+        p.set_repeat(Repeat::All);
+        p.set_shuffle(true, 3);
+        while p.can_next() && p.play_view().len() != 6 {
+            p.next();
+        }
+        let v = p.play_view();
+        let last = *v[1..].iter().rfind(|x| **x != v[0]).unwrap();
+        assert!(p.move_items(&[last], Some(v[1])));
+        let w = p.play_view();
+        assert_eq!((w[0], w[1], w.len()), (v[0], last, 6));
+        assert_eq!(p.peek_user_next(), Some(last));
+        assert_eq!(p.next(), Some(last));
+    }
+
+    #[test]
+    fn the_play_next_block_survives_a_rearrangement() {
+        let fresh = || {
+            let mut p = standing(4, 1);
+            let a = p.insert_next("a", "s", None);
+            let b = p.insert_next("b", "s", None);
+            (p, a, b)
+        };
+        // Its last item dragged away: the next "play next" goes behind the one that is left, not behind the one that went.
+        let (mut p, a, b) = fresh();
+        p.move_items(&[b], None);
+        let c = p.insert_next("c", "s", None);
+        assert_eq!(p.play_view(), [1, a, c, 2, 3, 4, b]);
+        // All of it gone: right behind the current item.
+        let (mut p, a, b) = fresh();
+        p.move_items(&[a, b], None);
+        let c = p.insert_next("c", "s", None);
+        assert_eq!(p.play_view(), [1, c, 2, 3, 4, a, b]);
+        // Swapped within it, by a drag and by a step: still both ahead of the new one.
+        let (mut p, a, b) = fresh();
+        p.move_items(&[b], Some(a));
+        let c = p.insert_next("c", "s", None);
+        assert_eq!(p.play_view(), [1, b, a, c, 2, 3, 4]);
+        let (mut p, a, b) = fresh();
+        p.move_item(a, 1);
+        let c = p.insert_next("c", "s", None);
+        assert_eq!(p.play_view(), [1, b, a, c, 2, 3, 4]);
+        // Something dropped into it belongs to what comes first now.
+        let (mut p, a, b) = fresh();
+        p.move_items(&[4], Some(b));
+        let c = p.insert_next("c", "s", None);
+        assert_eq!(p.play_view(), [1, a, 4, b, c, 2, 3]);
     }
 }
