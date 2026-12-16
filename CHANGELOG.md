@@ -7,6 +7,16 @@ described by their git tags.
 
 ## [Unreleased]
 
+### Added
+
+- A song on the Player screen (in a playlist of songs and videos, for example) shows the visualizer with its title
+  and artist instead of a badge on a dark background. Settings, "Now Playing for songs", switches to the album art;
+  a song without any keeps the badge. With reduced motion the visualizer stays off until you start it.
+
+### Fixed
+
+- The Settings dialog fits a window 600 pixels high on the desktop, with every button it can have.
+
 ## [1.0.0-rc9.3] - 2026-12-16
 
 v1.0.0-rc9.2 was tagged but never published (the macOS runner was retired); rc9.3 is the same feature set plus

@@ -498,6 +498,7 @@ fn settings_lists_what_the_host_can_do_and_works_without_a_host() {
         [
             "Audio settings\u{2026}",
             "Theme\u{2026}",
+            "Now Playing for songs: visualizer",
             "Visualizer order: in turn",
             "Visualizer cycle time: 1 min",
             "Close"
@@ -516,6 +517,7 @@ fn settings_lists_what_the_host_can_do_and_works_without_a_host() {
         [
             "Audio settings\u{2026}",
             "Theme\u{2026}",
+            "Now Playing for songs: visualizer",
             "Visualizer order: in turn",
             "Visualizer cycle time: 1 min",
             "Set as default media player\u{2026}",

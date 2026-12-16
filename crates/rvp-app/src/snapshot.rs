@@ -289,10 +289,12 @@ impl App {
         };
         let v = self.viz();
         j += &format!(
-            "\"viz\":{{\"effect\":{},\"palette\":{},\"frames\":{}}},",
+            "\"viz\":{{\"effect\":{},\"palette\":{},\"frames\":{},\"shown\":{},\"songs\":\"{}\"}},",
             esc(v.effect.name()),
             esc(v.palette.name()),
-            v.frames()
+            v.frames(),
+            ui.viz_shown(m),
+            if m.song_art { "art" } else { "visualizer" }
         );
         j += &format!("\"frames_drawn\":{}}}", self.frames_drawn());
         Snapshot { json: j }

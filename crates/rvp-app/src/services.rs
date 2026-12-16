@@ -54,6 +54,8 @@ pub struct AppSettings {
     pub history_paused: bool,
     /// The library's side menu is collapsed to icons.
     pub rail_collapsed: bool,
+    /// Now playing shows a song's album art (else the visualizer).
+    pub song_art: bool,
 }
 
 /// `15 s`, `1 min`, `10 min`.
@@ -75,6 +77,7 @@ impl Default for AppSettings {
             default_player: IntegrationChoice::default(),
             history_paused: false,
             rail_collapsed: false,
+            song_art: false,
         }
     }
 }
@@ -99,7 +102,7 @@ impl AppSettings {
     /// The text to keep.
     pub fn to_text(&self) -> String {
         format!(
-            "rvp-app-settings 1\nauto_check={}\nlast_check={}\nskipped={}\nintegration={}\ndefault_player={}\ntooltips={}\nviz_cycle={}\nviz_random={}\nviz_secs={}\nhistory_paused={}\nrail_collapsed={}\n",
+            "rvp-app-settings 1\nauto_check={}\nlast_check={}\nskipped={}\nintegration={}\ndefault_player={}\ntooltips={}\nviz_cycle={}\nviz_random={}\nviz_secs={}\nhistory_paused={}\nrail_collapsed={}\nnow_playing_songs={}\n",
             self.auto_check as u8,
             self.last_check,
             self.skipped.replace(['\n', '\r'], ""),
@@ -111,6 +114,7 @@ impl AppSettings {
             self.viz_secs,
             self.history_paused as u8,
             self.rail_collapsed as u8,
+            if self.song_art { "art" } else { "visualizer" },
         )
     }
 
@@ -134,6 +138,7 @@ impl AppSettings {
                 "viz_random" => s.viz_random = v.trim() == "1",
                 "history_paused" => s.history_paused = v.trim() == "1",
                 "rail_collapsed" => s.rail_collapsed = v.trim() == "1",
+                "now_playing_songs" => s.song_art = v.trim() == "art",
                 "viz_secs" => {
                     // Only the offered lengths (a hand-edited file cannot make it flicker); anything else is the default.
                     s.viz_secs = v.trim().parse().ok().filter(|n| VIZ_CYCLE_STEPS.contains(n)).unwrap_or(60)
@@ -180,6 +185,7 @@ enum Btn {
     OpenDefault,
     ToggleMenu,
     OpenUpdates,
+    SongShow,
     VizOrder,
     VizTime,
     // The default-player dialog.
@@ -471,6 +477,15 @@ impl App {
                 add("Audio settings\u{2026}", false, Btn::OpenAudio);
                 add("Theme\u{2026}", false, Btn::OpenTheme);
                 let st = &self.svc.settings;
+                add(
+                    if st.song_art {
+                        "Now Playing for songs: album art"
+                    } else {
+                        "Now Playing for songs: visualizer"
+                    },
+                    false,
+                    Btn::SongShow,
+                );
                 add(
                     if st.viz_random { "Visualizer order: random" } else { "Visualizer order: in turn" },
                     false,
@@ -822,6 +837,12 @@ impl App {
                 self.refresh_model(now);
                 return;
             }
+            Btn::SongShow => {
+                self.svc.settings.song_art = !self.svc.settings.song_art;
+                self.save_app_settings(host);
+                self.refresh_model(now);
+                return;
+            }
             Btn::VizOrder => {
                 self.svc.settings.viz_random = !self.svc.settings.viz_random;
                 self.save_app_settings(host);
@@ -920,7 +941,8 @@ impl App {
                     }
                 }
             }
-            Btn::VizOrder
+            Btn::SongShow
+            | Btn::VizOrder
             | Btn::VizTime
             | Btn::OpenAudio
             | Btn::OpenTheme

@@ -47,5 +47,8 @@ Drag rows of the queue, of a playlist or of the list of playlists to sort them; 
 where they land, the list scrolls near its edges, and `Esc` cancels. What is playing stays on top of the queue and keeps playing.
 
 Add a folder with the button in the rail (`Add folder`), drop one on the page, or open playlist files (`.m3u`, `.m3u8`, `.pls`) to import them.
+While a song plays, Now Playing shows the visualizer, on the Player screen too; Settings, **Now Playing for songs**, switches to the album art.
+Where motion is reduced the visualizer is off until you start it (`V`, then `Enter`). Videos always show their picture.
+
 See [`host-api.md`](host-api.md) for the now-playing, visualizer and library interfaces. Screenshots are in [`docs/screenshots`](../screenshots).
 

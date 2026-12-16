@@ -322,7 +322,7 @@ Formats and what is kept: MP3 (ID3v2.4; v2.2/v2.3 tags are upgraded, unknown fra
 audio pages' contents untouched, covers as `METADATA_BLOCK_PICTURE`), MP4/M4A (`ilst` atoms; chunk offsets moved when the movie box grows, a `free` box fills the gap when it shrinks). The audio is
 never changed.
 
-Storage keys added: `library/favorites` (hearts, kept by folder name, file name and length, so they survive rescans and moves), and the settings `tooltips`, `viz_cycle`, `viz_random`, `viz_secs` in
+Storage keys added: `library/favorites` (hearts, kept by folder name, file name and length, so they survive rescans and moves), and the settings `tooltips`, `viz_cycle`, `viz_random`, `viz_secs`, `now_playing_songs` (`visualizer` or `art`) in
 `settings/app` (these load on every host, also one without `AppServices`).
 
 ## `window.rvp.snapshot()`: the stable subset

@@ -1194,3 +1194,119 @@ fn rows_of_the_queue_selections_and_playlists_are_added_to_a_playlist() {
     r2.run(300);
     assert_eq!(tracks(&r2, two), now, "and it is saved");
 }
+
+// ---- what Now playing shows for a song --------------------------------------------------------------------------------------------
+
+/// `viz.shown` and `viz.songs` of the snapshot.
+fn viz_state(r: &mut Rig) -> (bool, String) {
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    (s["viz"]["shown"].as_bool().unwrap(), s["viz"]["songs"].as_str().unwrap().to_string())
+}
+
+/// Open Settings and switch what Now playing shows for songs.
+fn switch_songs(r: &mut Rig) {
+    r.act(Action::ShowSettings);
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    let labels: Vec<String> = s["dialog"]["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["label"].as_str().unwrap().to_string())
+        .collect();
+    let i = labels.iter().position(|l| l.starts_with("Now Playing for songs")).expect("the setting");
+    r.act(Action::DialogButton(i as u8));
+    r.act(Action::DialogClose);
+    r.run(100);
+}
+
+/// A picture moves by itself: `n` frames apart, what is on screen differs.
+fn moves(r: &mut Rig) -> bool {
+    let a = r.surface_hash();
+    r.run(200);
+    a != r.surface_hash()
+}
+
+/// In a mixed playlist the Player face stays up when a song follows a video: the song shows the visualizer there, a video its own picture.
+#[test]
+fn a_song_on_the_player_face_shows_the_visualizer_or_its_art_and_a_video_its_picture() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned_with_motion();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(100);
+    r.act(Action::SetMode(Mode::Player));
+    r.run(300);
+    assert!(!r.app.model().has_video);
+    assert_eq!(viz_state(&mut r), (true, "visualizer".into()), "without being asked");
+    let frames = r.app.viz().frames();
+    assert!(moves(&mut r));
+    assert!(r.app.viz().frames() > frames);
+    // Album art: nothing is rendered for the visualizer any more, here and behind the cover in the library.
+    switch_songs(&mut r);
+    assert_eq!(viz_state(&mut r), (false, "art".into()));
+    let frames = r.app.viz().frames();
+    r.run(200);
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::NowPlaying));
+    r.run(200);
+    assert!(!viz_state(&mut r).0);
+    assert_eq!(r.app.viz().frames(), frames);
+    // The visualizer's own view is not affected.
+    r.act(Action::ShowView(View::Visualizer));
+    r.run(100);
+    assert!(viz_state(&mut r).0);
+    // Back on: the library's Now playing has it too.
+    switch_songs(&mut r);
+    r.act(Action::ShowView(View::NowPlaying));
+    r.run(100);
+    assert_eq!(viz_state(&mut r), (true, "visualizer".into()));
+    // A video on the Player face never does.
+    let film = fixtures_dir().join("h264_aac.mp4");
+    r.app.open(&mut r.host, FileSource::open(&film.to_string_lossy()).unwrap());
+    r.run(800);
+    assert!(r.app.model().has_video && r.app.ui().mode() == Mode::Player);
+    assert!(!viz_state(&mut r).0);
+}
+
+/// With album art chosen the Player face shows the song's cover; a song that has none keeps the round badge.
+#[test]
+fn album_art_on_the_player_face_is_the_cover_or_the_badge() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    switch_songs(&mut r);
+    let with_art = |r: &Rig, art: bool| {
+        let lib = r.app.library();
+        lib.all_tracks().iter().find(|t| (t.art != 0) == art).map(|t| t.id).expect("such a song")
+    };
+    let mut colors = Vec::new();
+    for art in [true, false] {
+        let id = with_art(&r, art);
+        r.act(Action::Lib(LibAction::Play(Scope::Track(id), Enqueue::Now)));
+        r.act(Action::SetMode(Mode::Player));
+        r.run(300);
+        assert!(!viz_state(&mut r).0);
+        // Off the middle, where the badge (112 px) does not reach and a cover does.
+        let fb = r.app.framebuffer();
+        let at = ((fb.height / 2 - 100) * fb.width + fb.width / 2 - 100) as usize * 4;
+        colors.push(fb.pixels[at..at + 3].iter().map(|c| *c as u32).sum::<u32>());
+    }
+    assert!(colors[0] > colors[1] + 60, "a cover, then the night sky: {colors:?}");
+}
+
+/// Reduced motion starts with the visualizer off: a song does not start it by itself.
+#[test]
+fn reduced_motion_keeps_songs_on_their_art() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.act(Action::SetMode(Mode::Player));
+    r.run(300);
+    assert_eq!(viz_state(&mut r), (false, "visualizer".into()));
+}

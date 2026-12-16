@@ -464,6 +464,29 @@ impl Ui {
         self.lib.mode == crate::lib_ui::Mode::Library || self.lib.player_empty
     }
 
+    /// The screen shows a song: something is open that has no picture of its own.
+    pub(crate) fn song_on(model: &UiModel) -> bool {
+        use crate::model::MediaState as S;
+        !model.has_video && matches!(model.state, S::Paused | S::Playing | S::Buffering | S::Ended)
+    }
+
+    /// The visualizer is on screen: its own view, or Now playing. There a song shows it unless the user prefers the album art; on the
+    /// Player face only a song does (a video has its picture). Off where the animation is off, as it starts with reduced motion.
+    pub fn viz_shown(&self, model: &UiModel) -> bool {
+        use crate::lib_ui::View;
+        let here = if self.lib_chrome() {
+            self.lib.detail.is_none()
+                && match self.lib.view {
+                    View::Visualizer => true,
+                    View::NowPlaying => model.has_video || !model.song_art,
+                    _ => false,
+                }
+        } else {
+            !model.song_art && Self::song_on(model)
+        };
+        here && self.lib.viz_on
+    }
+
     /// The cursor the host should show.
     pub fn cursor(&self, model: &UiModel) -> Cursor {
         if self.lib_chrome() {
@@ -1806,7 +1829,7 @@ mod tests {
             assert!(l.time_y < l.seek_hit.y && l.buttons.iter().all(|(_, r)| r.y > l.time_y + 8.0 * dpr));
             // Drawing never panics and every message card fits.
             let mut fb = crate::gfx::FrameBuffer::new(w, h);
-            ui.draw_overlay(&mut fb, &m);
+            ui.draw_overlay(&mut fb, &m, None);
             // With the controls hidden, a tap on the picture shows them and does not pause; the next one pauses.
             ui.controls_alpha = 0.0;
             assert_eq!(click(&mut ui, sw * 0.5, sh * 0.3, &m, 5_000_000), []);
