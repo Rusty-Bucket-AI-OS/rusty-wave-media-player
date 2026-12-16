@@ -19,7 +19,8 @@ Rust toolchain: it lives in `~/.cargo/bin`, so `source ~/.cargo/env` first. The 
 | `crates/rvp-library` | the music library: index, scan driver, cover thumbnails, saved playlists (M3U/M3U8/PLS), persistence |
 | `crates/rvp-player` | the engine: scheduler, pipeline, A/V sync, playlist |
 | `crates/rvp-ui`, `crates/theme` | the UI (the Player and the Library faces, drawn into a pixel surface) and the generated design tokens |
-| `crates/rvp-app` | session + UI + input glue behind the host trait |
+| `crates/rvp-app` | session + UI + input glue behind the host trait; `control`: what a program can ask the running app to do |
+| `crates/rvp-mcp` | the MCP server for AI agents on top of `rvp_app::control` ([design](../planning/mcp-server.md)); desktop feature `mcp` |
 | `crates/rvp-host-{headless,web,desktop,rb}` | hosts: native test harness, browser, desktop (Linux and Windows, binary `rusty-wave`), Rusty Bucket |
 | `packaging/`, `assets/brand/`, `.github/workflows/` | metadata, icons, Flatpak, Windows installer; the logo; release workflows (tag or manual only) |
 | `web/`, `tests/e2e/` | the page (canvas, audio worklet, glue) and its Playwright tests |

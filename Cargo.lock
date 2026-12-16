@@ -3116,6 +3116,7 @@ dependencies = [
  "rvp-demux",
  "rvp-host",
  "rvp-library",
+ "rvp-mcp",
  "rvp-player",
  "rvp-subs",
  "rvp-ui",
@@ -3173,9 +3174,11 @@ dependencies = [
 
 [[package]]
 name = "rvp-mcp"
-version = "1.0.0-rc9.1"
+version = "1.0.0-rc9.4"
 dependencies = [
- "serde",
+ "rvp-app",
+ "rvp-core",
+ "rvp-player",
  "serde_json",
 ]
 

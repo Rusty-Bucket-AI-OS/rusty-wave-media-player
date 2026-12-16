@@ -3,15 +3,16 @@
 Back to the [docs index](../README.md). Related: [host API](../reference/host-api.md) (the now-playing and library
 interfaces the server reads).
 
-Owner: Rusty Wave coder · Status: protocol core in `crates/rvp-mcp`; desktop transport tools, socket and `--mcp` bridge behind the `mcp`
-feature (2026-12-03); queue, library, playlists and settings not wired ·
+Owner: Rusty Wave coder · Status: all 19 tools work on the Linux desktop behind the `mcp` build feature (2026-12-16), which release builds
+do not have yet; the Rusty Bucket adapter waits for Rusty Bucket ·
 Last updated: 2026-12-16
 
 ## 1. What it is
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server inside the desktop app, so an AI agent (Claude Code,
 Claude Desktop, any MCP client) can play, pause, seek, queue, search the library and manage playlists. Desktop only.
-The crate is `rvp-mcp` (std); `rvp-core`, `rvp-ui` and `rvp-app` never depend on it. Only `rvp-host-desktop` will.
+The crate is `rvp-mcp` (std). It builds on `rvp_app::control`, the typed requests and replies of the running app; `rvp-core`, `rvp-ui`
+and `rvp-app` never depend on it. `rvp-host-desktop` does (feature `mcp`).
 
 ## 2. Protocol version (checked against the spec, 2026-12-03)
 
@@ -44,15 +45,13 @@ Also checked on the [tools page](https://modelcontextprotocol.io/specification/2
 
 ## 3. Transports
 
-1. **stdio** (built): `rusty-wave --mcp` reads newline-delimited JSON-RPC on stdin and writes one reply per line on
-   stdout (`rvp_mcp::serve_stdio`). Logs go to stderr only. The `--mcp` process is a thin bridge:
-   - if a Rusty Wave instance is running, it **attaches** to it over the local control socket (below) and forwards
-     each call, so the agent drives the window the user sees;
-   - otherwise it **starts headless** (no window, audio out, same library and settings) and serves from that.
-2. **Local control socket** (to build): the running app listens on `$XDG_RUNTIME_DIR/rusty-wave/control.sock`
-   (Unix socket, directory 0700, socket 0600; the app refuses to start the listener if the directory is not owned by
-   the user). Windows: a named pipe `\\.\pipe\rusty-wave-<user SID>` with a DACL for the current user only. The same
-   JSON-RPC lines go over it; the app side wraps its real player in `rvp_mcp::Player`.
+1. **stdio** (built): `rusty-wave --mcp` is a thin bridge: it attaches to the running app over the local control socket (below) and passes
+   newline-delimited JSON-RPC both ways, so the agent drives the window the user sees. Logs go to stderr only. With no running app it
+   says so and exits 1. Open: whether it should start the app instead, and when (many clients start their servers with every session,
+   so a window would pop up unasked).
+2. **Local control socket** (built, Unix): the running app listens on `$XDG_RUNTIME_DIR/rusty-wave/control.sock` (directory 0700, socket
+   0600). Each connection has its own thread and MCP session; it hands one request at a time to the app's thread, which carries it out
+   between two ticks. Left: a named pipe on Windows, `\\.\pipe\rusty-wave-<user SID>`, with a DACL for the current user only.
 3. **Streamable HTTP** (optional, later, off by default): bound to `127.0.0.1` only, a random port written to
    `$XDG_RUNTIME_DIR/rusty-wave/mcp-http.json` (0600) with a 256-bit random bearer token generated per app start.
    Every request needs `Authorization: Bearer <token>`; `Origin` headers other than none/loopback are rejected (DNS
@@ -60,11 +59,10 @@ Also checked on the [tools page](https://modelcontextprotocol.io/specification/2
 
 ## 4. Tools (design 2, agreed with Rusty Bucket 2026-12-16)
 
-This replaces the tool names of the first version in `crates/rvp-mcp/src/tools.rs`. Our own server is being built to it; the Rusty Bucket
-adapter comes later.
+The table is `rvp_mcp::tools()` in `crates/rvp-mcp/src/tools.rs`. Our own server is built to it; the Rusty Bucket adapter comes later.
 
-**Defined once.** `rvp-mcp` holds one table (name, description, class, input schema, output schema) and one handler per tool over
-the `Player` trait. Two adapters use it and add nothing of their own:
+**Defined once.** `rvp-mcp` holds one table (name, description, class, input schema, output schema) and one handler, `call_tool`, over
+the `Player` trait (one method: carry out a `control::Request`). Two adapters use it and add nothing of their own:
 
 | Where | Adapter | Name the agent sees |
 | --- | --- | --- |
@@ -83,7 +81,7 @@ is allowed by default, and the other two need the person's grant.
 | `get_queue` | Read | `offset?`, `limit?` | `{entries: [{entry_id, item: Item}], current_entry_id: string or null, total}` |
 | `search_library` | Read | `kind`: `track`, `album`, `artist` or `video`; `query`: 1 to 200 characters; `offset?`, `limit?` | `{items: [Item], total}` |
 | `list_playlists` | Read | `offset?`, `limit?` | `{playlists: [{playlist_id, name, item_count, duration_s}], total}` |
-| `get_playlist` | Read | `playlist_id`, `offset?`, `limit?` | `{playlist_id, name, items: [Item], total}` |
+| `get_playlist` | Read | `playlist_id`; `offset?`, `limit?` | `{playlist_id, name, items: [Item], total}` |
 | `list_outputs` | Read | none | `{outputs: [{output_id, name, is_default, in_use}], chosen: {output_id, name, is_present} or null}` |
 | `get_settings` | Read | none | `Settings` |
 | `control_playback` | Change | `action`: `play`, `pause`, `toggle`, `next` or `previous` | `NowPlaying` |
@@ -104,7 +102,7 @@ Shared shapes (a field that is unknown is `null`, never left out):
 ```json
 {
   "Item": {
-    "item_id": "string", "kind": "track | album | artist | video", "title": "string",
+    "item_id": "string | null (a file outside the library)", "kind": "track | album | artist | video", "title": "string",
     "artist": "string | null", "album": "string | null", "duration_s": "number | null",
     "is_available": "boolean (false: its folder is not connected)"
   },
@@ -114,8 +112,8 @@ Shared shapes (a field that is unknown is `null`, never left out):
     "volume": "number 0..1", "shuffle": "boolean", "repeat": "off | all | one"
   },
   "Settings": {
-    "crossfade": "boolean", "crossfade_secs": "number 2..10", "auto_level": "boolean",
-    "target_lufs": "number -23..-10", "level_mode": "track | album", "echo_skip": "boolean"
+    "crossfade": "boolean", "crossfade_secs": "integer 2..10", "auto_level": "boolean",
+    "target_lufs": "integer -23..-10", "level_mode": "track | album", "echo_skip": "boolean"
   }
 }
 ```
@@ -126,6 +124,12 @@ Rules the schemas cannot say:
   be queued twice) and stays right when the queue moves, which an index does not.
 - `item_ids` takes tracks, videos, albums and artists; an album or artist stands for all its tracks in album order. At most 1,000
   tracks come out of one call, otherwise it is refused whole. One unknown id also refuses the call whole.
+- `get_queue` starts with the current entry and lists what will play, as the queue view does; `total` counts the same list.
+- `add_to_queue` starts nothing, also when the queue was empty: `control_playback` with `play` begins it. `clear_queue` lets what is
+  playing play to its end.
+- `start_index` counts in `item_ids`, not in the tracks an album stands for.
+- The queue takes only files that can be played now: one in a folder that is not connected refuses the call. Playlists take them.
+- Text from tags is cut at 200 characters.
 - `limit` is 1 to 200, 25 by default; `total` is the count before paging.
 - A command is answered once the app has taken it, so `state` may still be `buffering`.
 
@@ -170,9 +174,8 @@ Notifications and responses from the client get no reply.
 
 - **Local only.** No network listener by default; the socket is user-only (0600 in a 0700 dir); HTTP is opt-in,
   loopback, token, Origin-checked.
-- **No arbitrary file access.** `path` arguments must be absolute; the host must check they exist and are a regular
-  file with a supported media extension before playing, and never reads or returns file contents. Resource URIs are a
-  fixed set: no `file://`.
+- **No file access.** No tool takes or returns a path, and none reads a file's contents. A file outside the library shows only its name.
+  Resource URIs are a fixed set: no `file://`.
 - **Small, explicit surface.** Only the tools above; settings through an allowlist; nothing deletes media or library
   folders, changes updates, or runs programs.
 - **Untrusted input.** Tag strings in results are data; agents must not treat them as instructions (stated in
@@ -182,28 +185,23 @@ Notifications and responses from the client get no reply.
 
 ## 8. Status and what is left
 
-Done (2026-12-03): `rvp-mcp` crate: `Player` trait, dual-era JSON-RPC dispatch (`initialize`, `ping`,
-`server/discover`, `tools/list`, `tools/call`, `resources/list`, `resources/read`), argument validation, stdio loop;
-protocol tests against a fake player (`crates/rvp-mcp/tests/protocol.rs`). Rate limiting: a per-connection token
-bucket on `tools/call` (burst `RATE_BURST` 20, refill `RATE_PER_SEC` 10/s; over it, a tool result with `isError` and
-"rate limited"). Settings allowlist set to the real audio-settings names.
+Done:
 
-Done in `rvp-host-desktop` behind the `mcp` cargo feature (off by default; Unix only so far): `src/mcp.rs`.
+- `rvp_app::control` (2026-12-16): requests and replies as plain values, for every adapter. A request is carried out whole or refused whole.
+- `rvp-mcp`: dual-era JSON-RPC dispatch (2026-12-03); the tool table with classes, input and output schemas, arguments checked against
+  the same schema agents see, and the JSON mapping (2026-12-16). Rate limit: a token bucket per connection on `tools/call` (burst
+  `RATE_BURST` 20, refill `RATE_PER_SEC` 10/s; over it, a tool result with `isError` and "rate limited").
+- `rvp-host-desktop`, feature `mcp` (off by default, Unix): the socket, the `--mcp` bridge, and all 19 tools on the running app. On the
+  desktop `list_outputs` and `choose_output` answer "unavailable" until the desktop can choose an output.
 
-- `McpLink` is one more `NowPlaying` (the host's `NowFanout` feeds the media controls and the MCP link alike and
-  merges their commands), so agents see what the player reports and their transport commands go through the same
-  path as the media keys.
-- `AppPlayer` implements `rvp_mcp::Player`: play, pause, toggle, next, prev, seek, volume and `now_playing` work;
-  the rest answer `isError` "not available over MCP in this build yet".
-- The window starts a listener on `$XDG_RUNTIME_DIR/rusty-wave/control.sock` (dir 0700, socket 0600; a stale socket
-  is replaced, a live one or a non-socket is left alone and MCP stays off).
-- `rusty-wave --mcp` bridges stdin/stdout to that socket; with no running app it exits 1 with a message.
+Tests: the protocol against a canned player (`crates/rvp-mcp/tests/protocol.rs`); every tool on the real app, each answer held to its
+output schema (`crates/rvp-host-headless/tests/mcp_app.rs`); the real app, bridge and socket on a virtual display
+(`crates/rvp-host-desktop/tests/mcp.rs`, run with `--features mcp`).
 
 Left:
 
-1. Shuffle, repeat, queue, library search, play by id/path, playlists, settings in `AppPlayer`: they need a command
-   channel into `rvp-app` beyond `TransportCommand` (main-thread calls on the app state).
-2. `--mcp` starting headless when no app is running; the Windows named pipe.
-3. Resource subscriptions; optional streamable HTTP.
+1. Decisions: the feature in release builds, a sign in the window that an agent is connected (section 7), and what `--mcp` does when no app
+   is running (section 3). Then user docs: how to add Rusty Wave to an MCP client.
+2. The Rusty Bucket adapter, against what Rusty Bucket publishes after its Phase 10.
+3. The Windows named pipe; resource subscriptions; optional streamable HTTP.
 4. Verify the resources shapes against `schema.ts` (section 2).
-5. The feature in release builds (`cargo xtask dist`), then user docs (how to add Rusty Wave to an MCP client).

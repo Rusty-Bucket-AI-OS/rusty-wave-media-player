@@ -104,7 +104,7 @@ impl App {
         }
     }
 
-    fn read_outputs<H>(&mut self, host: &mut H)
+    pub(crate) fn read_outputs<H>(&mut self, host: &mut H)
     where
         H: Host<Video = FrameSink>,
     {

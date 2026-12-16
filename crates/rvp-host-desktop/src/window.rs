@@ -75,6 +75,8 @@ pub fn run(opts: Options, data_dir: PathBuf) -> i32 {
         _lock: None,
         quitting: false,
         quit_requested: false,
+        #[cfg(all(feature = "mcp", unix))]
+        mcp: None,
     };
     if let Err(e) = event_loop.run_app(&mut handler) {
         eprintln!("rusty-wave: {e}");
@@ -121,6 +123,9 @@ struct Handler {
     quitting: bool,
     /// The app asked to end (Ctrl+Q): the next tick closes the window.
     quit_requested: bool,
+    /// Requests of AI agents, when the MCP server is listening.
+    #[cfg(all(feature = "mcp", unix))]
+    mcp: Option<crate::mcp::AppEnd>,
 }
 
 impl Handler {
@@ -172,6 +177,8 @@ impl Handler {
         }
         self.window = Some(window.clone());
         self.start_media_controls(&window);
+        #[cfg(all(feature = "mcp", unix))]
+        self.start_mcp();
         self.load_roots();
         let inputs = std::mem::take(&mut self.opts.inputs);
         let paths: Vec<PathBuf> = inputs.iter().map(|s| PathBuf::from(input_to_path(s))).collect();
@@ -230,16 +237,19 @@ impl Handler {
         let hwnd = hwnd_of(window);
         let cache = self.host.storage.dir().join("cache");
         match DesktopNowPlaying::new(APP_NAME, &dbus_name, hwnd, cache) {
-            Ok(m) => self.host.now.media = Some(m),
+            Ok(m) => self.host.media = Some(m),
             Err(e) => eprintln!("rusty-wave: media controls are not available: {e}"),
         }
-        #[cfg(all(feature = "mcp", unix))]
-        if let Some(path) = crate::mcp::socket_path() {
-            let (link, player) = crate::mcp::link();
-            match crate::mcp::listen(&path, player) {
-                Ok(()) => self.host.now.mcp = Some(link),
-                Err(e) => eprintln!("rusty-wave: the MCP server is not available: {e}"),
-            }
+    }
+
+    /// Listen for AI agents (see `docs/planning/mcp-server.md`).
+    #[cfg(all(feature = "mcp", unix))]
+    fn start_mcp(&mut self) {
+        let Some(path) = crate::mcp::socket_path() else { return };
+        let (app, player) = crate::mcp::link();
+        match crate::mcp::listen(&path, player) {
+            Ok(()) => self.mcp = Some(app),
+            Err(e) => eprintln!("rusty-wave: the MCP server is not available: {e}"),
         }
     }
 
@@ -365,7 +375,7 @@ impl Handler {
     }
 
     fn handle_media_requests(&mut self, el: &ActiveEventLoop) {
-        while let Some(r) = self.host.now.media.as_mut().and_then(|m| m.poll_raise()) {
+        while let Some(r) = self.host.media.as_mut().and_then(|m| m.poll_raise()) {
             match r {
                 Raise::Window => {
                     if let Some(w) = &self.window {
@@ -448,6 +458,11 @@ impl Handler {
             self.open_paths(drops, false);
         }
         self.app.tick(&mut self.host);
+        // After the tick: the first one has read the settings and the library.
+        #[cfg(all(feature = "mcp", unix))]
+        if let Some(m) = &self.mcp {
+            m.serve(|request| self.app.control(&mut self.host, request));
+        }
         if self.host.services.as_ref().is_some_and(|s| s.restart_flag().get()) {
             self.quit(el);
             return;

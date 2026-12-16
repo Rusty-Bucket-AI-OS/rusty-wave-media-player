@@ -23,6 +23,7 @@ rvp-codec-vp9.workspace = true
 rvp-demux.workspace = true
 
 [dev-dependencies]
+rvp-mcp = { path = "../rvp-mcp" }
 rvp-app.workspace = true
 rvp-ui.workspace = true
 rvp-library.workspace = true

@@ -14,9 +14,9 @@ pub mod fonts;
 pub mod host;
 pub mod input;
 pub mod links;
-pub mod media;
 #[cfg(all(feature = "mcp", unix))]
 pub mod mcp;
+pub mod media;
 pub mod net;
 pub mod services;
 pub mod smoke;
