@@ -410,10 +410,12 @@ fn the_queue_lists_the_model_and_alt_arrows_move_items() {
     assert_eq!(r.ui.lib_state().entities().len(), 5);
     assert_eq!(r.ui.lib_state().selected(), Some(0));
     let out = r.key_mod(Key::Down, Modifiers { alt: true, ..Default::default() });
-    assert_eq!(out, [Action::MoveItem(1, 1)]);
+    assert!(out.is_empty());
+    assert_eq!(r.ui.take_commands(), [UiCommand::MoveQueue { ids: vec![1], before: Some(3) }]);
     assert_eq!(r.ui.lib_state().selected(), Some(1));
-    assert_eq!(r.key(Key::Other("Delete".into())), [Action::RemoveItem(2)]);
-    assert_eq!(r.key(Key::Enter), [Action::PlayItem(2)]);
+    // The row moved with the keyboard, before the application has answered.
+    assert_eq!(r.key(Key::Other("Delete".into())), [Action::RemoveItem(1)]);
+    assert_eq!(r.key(Key::Enter), [Action::PlayItem(1)]);
 }
 
 #[test]
@@ -899,7 +901,8 @@ fn dragging_a_queue_row_moves_it() {
     r.handle(InputEvent::PointerMove { x: x0 + 100.0, y: y0 + 3.0 });
     r.handle(InputEvent::PointerMove { x: x0 + 100.0, y: y2 });
     let out = r.handle(InputEvent::PointerUp { x: x0 + 100.0, y: y2, button: PointerButton::Primary });
-    assert_eq!(out, [Action::MoveItem(1, 2)]);
+    assert!(out.is_empty());
+    assert_eq!(r.ui.take_commands(), [UiCommand::MoveQueue { ids: vec![1], before: Some(4) }]);
     // A click without moving selects (and a double click would play); it moves nothing.
     let out = r.click(x0 + 100.0, y0);
     assert!(out.is_empty());
@@ -1052,7 +1055,18 @@ fn the_videos_view_shows_posters_in_a_grid_and_plays_them() {
     };
     let items = super::menus::ent_menu(&r.ui, 1, &r.m, &ctx);
     let labels: Vec<_> = items.iter().map(|m| m.label.as_str()).collect();
-    assert_eq!(labels, ["Play", "Play next", "Add to queue", "Add to favorites"]);
+    assert_eq!(
+        labels,
+        [
+            "Play",
+            "Play next",
+            "Add to queue",
+            "Add to playlist",
+            "Add to favorites",
+            "Select all",
+            "Select none"
+        ]
+    );
     let mut reach = Vec::new();
     menu_actions(&items, &mut reach);
     assert!(reach.contains(&Action::Lib(LibAction::Play(Scope::Video(id1), Enqueue::Next))));
@@ -2392,4 +2406,480 @@ fn the_top_of_a_queue_or_playlist_says_how_many_songs_and_how_long() {
     assert_eq!(t(5, 12 * MIN, 2), "5 songs \u{b7} 12 min+", "some lengths are not known");
     assert_eq!(t(3, 0, 3), "3 songs", "none is known: no time at all");
     assert_eq!(t(0, 0, 0), "0 songs");
+}
+
+#[test]
+fn ctrl_a_picks_the_whole_list_esc_clears_and_a_view_change_drops_it() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    let n = r.ents().len();
+    assert!(n > 1);
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    r.key_mod(Key::Char('a'), ctrl);
+    assert_eq!(r.ui.lib.multi.len(), n);
+    // The picks are drawn (the overlay must not trip the renderer) and survive a redraw and a scroll.
+    r.draw();
+    r.handle(InputEvent::Wheel { dx: 0.0, dy: 120.0 });
+    r.draw();
+    assert_eq!(r.ui.lib.multi.len(), n);
+    // Esc clears the picks and stays in the view; the next Esc means what it did before.
+    r.key(Key::Escape);
+    assert!(r.ui.lib.multi.is_empty());
+    assert_eq!(r.ui.lib_state().view(), View::Tracks);
+    r.key_mod(Key::Char('a'), ctrl);
+    assert_eq!(r.ui.lib.multi.len(), n);
+    r.ui.show_view(View::Queue);
+    r.draw();
+    assert!(r.ui.lib.multi.is_empty());
+}
+
+#[test]
+fn the_right_click_menu_and_its_actions_cover_the_whole_selection() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    let ents = r.ents();
+    let ids: Vec<u32> = ents
+        .iter()
+        .map(|e| match e.kind {
+            EntKind::Track { id, .. } => id,
+            k => panic!("{k:?}"),
+        })
+        .collect();
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    let (x, y) = center(r.ent_rect(0));
+    r.right_click(x, y);
+    assert!(r.ui.menu_open());
+    let labels: Vec<String> = r.ui.menu[0].items.iter().map(|m| m.label.clone()).collect();
+    assert_eq!(labels[0], alloc::format!("{} selected", ids.len()));
+    assert!(labels.iter().any(|l| l == "Play next") && labels.iter().any(|l| l == "Select none"));
+    assert!(!labels.iter().any(|l| l == "Remove"), "Tracks never removes library files: {labels:?}");
+    let ctx = LibCtx {
+        lib: &r.lib,
+        now_art: None,
+        scan: None,
+        viz: None,
+        video: None,
+        resume: crate::lib_ui::no_resume(),
+    };
+    // The whole selection goes as one action, and its tracks are the picked ones in list order.
+    let acts = r.ui.selection_actions(SelAction::AddToQueue, None, &ctx);
+    assert_eq!(acts, [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Append))]);
+    assert_eq!(r.ui.scope_tracks(Scope::Selection, &ctx, &r.m), ids);
+    assert!(r.ui.selection_actions(SelAction::Clear, None, &ctx).is_empty());
+    assert!(r.ui.lib.multi.is_empty());
+}
+
+/// Click the selection-bar button for `a` (as drawn in a fresh frame).
+fn click_sel_btn(r: &mut Rig, a: SelAction) -> Vec<Action> {
+    r.draw();
+    let rect = r.ui.lib.sel_btns.iter().find(|(x, _)| *x == a).map(|(_, rc)| *rc).expect("button drawn");
+    let (x, y) = center(rect);
+    r.click(x, y)
+}
+
+#[test]
+fn the_selection_bar_shows_the_count_and_its_buttons_act() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    r.draw();
+    assert!(r.ui.lib.sel_btns.is_empty(), "no bar without picks");
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    r.draw();
+    let shown: Vec<SelAction> = r.ui.lib.sel_btns.iter().map(|(a, _)| *a).collect();
+    assert_eq!(shown, selection::bar_actions(View::Tracks, None));
+    assert_eq!(
+        click_sel_btn(&mut r, SelAction::Play),
+        [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Now))]
+    );
+    assert_eq!(
+        click_sel_btn(&mut r, SelAction::PlayNext),
+        [Action::Lib(LibAction::Play(Scope::Selection, Enqueue::Next))]
+    );
+    // Add to playlist opens "New playlist…" and the saved playlists; New asks for the name with the selection as its tracks.
+    assert!(click_sel_btn(&mut r, SelAction::AddToPlaylist).is_empty());
+    assert!(r.ui.menu_open());
+    assert_eq!(r.ui.menu[0].items[0].label, "New playlist\u{2026}");
+    let (x, y) = center(r.ui.menu[0].rows[0]);
+    assert_eq!(r.click(x, y), [Action::Lib(LibAction::NewPlaylistFrom(Scope::Selection))]);
+    // Clear empties the selection and the bar goes away.
+    assert!(click_sel_btn(&mut r, SelAction::Clear).is_empty());
+    assert!(r.ui.lib.multi.is_empty());
+    r.draw();
+    assert!(r.ui.lib.sel_btns.is_empty());
+}
+
+#[test]
+fn remove_takes_picked_rows_out_of_the_queue_and_clears() {
+    let mut r = Rig::new();
+    r.m = playing_model(&r.lib);
+    r.ui.show_view(View::Queue);
+    r.draw();
+    assert!(r.ents().len() >= 2);
+    r.key_mod(Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() });
+    let want: Vec<Action> = r
+        .ents()
+        .iter()
+        .map(|e| match e.kind {
+            EntKind::Queue(q) => Action::RemoveItem(q),
+            k => panic!("{k:?}"),
+        })
+        .collect();
+    assert_eq!(click_sel_btn(&mut r, SelAction::Remove), want);
+    assert!(r.ui.lib.multi.is_empty());
+}
+
+#[test]
+fn remove_in_favorites_unhearts_and_tracks_offers_no_remove() {
+    let mut r = Rig::new();
+    let first = r.lib.albums()[0].tracks[0];
+    r.lib.toggle_favorite(first);
+    r.ui.show_view(View::Favorites);
+    r.draw();
+    let pos = r
+        .ents()
+        .iter()
+        .position(|e| matches!(e.kind, EntKind::Track { id, .. } if id == first))
+        .expect("listed");
+    r.ui.lib.multi.toggle(pos);
+    let ctx = LibCtx {
+        lib: &r.lib,
+        now_art: None,
+        scan: None,
+        viz: None,
+        video: None,
+        resume: crate::lib_ui::no_resume(),
+    };
+    assert_eq!(
+        r.ui.selection_actions(SelAction::Remove, None, &ctx),
+        [Action::Lib(LibAction::ToggleFavorite(first))]
+    );
+    assert!(!selection::removable(View::Tracks, None));
+}
+
+#[test]
+fn ctrl_click_toggles_shift_click_ranges_and_a_plain_click_drops_the_picks() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    r.draw();
+    let at = |r: &mut Rig, i: usize| center(r.ent_rect(i));
+    let held = |r: &mut Rig, m: Modifiers| {
+        r.handle(InputEvent::Modifiers(m));
+    };
+    let (x, y) = at(&mut r, 1);
+    r.click(x, y);
+    assert!(r.ui.lib.multi.is_empty(), "a plain click picks nothing");
+    held(&mut r, Modifiers { shift: true, ..Modifiers::default() });
+    let (x, y) = at(&mut r, 4);
+    r.click(x, y);
+    assert_eq!(r.ui.lib.multi.indices().collect::<Vec<_>>(), [1, 2, 3, 4]);
+    held(&mut r, Modifiers { ctrl: true, ..Modifiers::default() });
+    let (x, y) = at(&mut r, 2);
+    assert!(r.click(x, y).is_empty(), "a Ctrl+click never plays");
+    let (x, y) = at(&mut r, 7);
+    r.click(x, y);
+    assert_eq!(r.ui.lib.multi.indices().collect::<Vec<_>>(), [1, 3, 4, 7]);
+    held(&mut r, Modifiers::default());
+    let (x, y) = at(&mut r, 5);
+    r.click(x, y);
+    assert!(r.ui.lib.multi.is_empty());
+}
+
+/// The queue as the application lists it: what plays is on top.
+fn queue_rig() -> Rig {
+    let mut r = Rig::new();
+    r.m = playing_model(&r.lib);
+    let mut q = (*r.m.playlist).clone();
+    for (i, e) in q.iter_mut().enumerate() {
+        e.current = i == 0;
+    }
+    r.m.playlist = alloc::rc::Rc::new(q);
+    r.ui.show_view(View::Queue);
+    r.ents();
+    r
+}
+
+/// A rig in the page of a playlist of `n` songs, with `more` further playlists.
+fn playlist_rig(n: usize, more: usize) -> (Rig, u32) {
+    let mut r = Rig::new();
+    let ids: Vec<u32> = r.lib.all_tracks().iter().map(|t| t.id).take(n).collect();
+    let pl = r.lib.create_playlist("Mix");
+    r.lib.playlist_add(pl, &ids);
+    for i in 0..more {
+        r.lib.create_playlist(&alloc::format!("List {i}"));
+    }
+    r.ui.show_view(View::Playlists);
+    (r, pl)
+}
+
+fn picks(r: &Rig) -> Vec<usize> {
+    r.ui.lib.multi.indices().collect()
+}
+
+/// Press on the middle of row `from`, move to `frac` of the height of row `to`, and let go.
+fn drag(r: &mut Rig, from: usize, to: usize, frac: f32) {
+    let (x, y) = center(r.ent_rect(from));
+    let t = r.ent_rect(to);
+    r.handle(InputEvent::PointerMove { x, y });
+    r.handle(InputEvent::PointerDown { x, y, button: PointerButton::Primary });
+    r.handle(InputEvent::PointerMove { x, y: t.y + t.h * frac });
+    r.draw();
+    let up = InputEvent::PointerUp { x, y: t.y + t.h * frac, button: PointerButton::Primary };
+    assert!(r.handle(up).is_empty());
+}
+
+const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, logo: false };
+const CTRL: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, logo: false };
+const ALT: Modifiers = Modifiers { shift: false, ctrl: false, alt: true, logo: false };
+
+#[test]
+fn dragging_a_picked_row_moves_all_picks_and_nothing_goes_above_what_plays() {
+    let mut r = queue_rig();
+    for i in [1, 3] {
+        r.ui.lib.multi.toggle(i);
+    }
+    drag(&mut r, 3, 4, 0.9);
+    assert_eq!(r.ui.take_commands(), [UiCommand::MoveQueue { ids: vec![2, 4], before: None }]);
+    assert_eq!(picks(&r), [3, 4], "the picks go with the rows");
+    // To the very top: the gap is behind what plays.
+    drag(&mut r, 4, 0, 0.1);
+    assert_eq!(r.ui.take_commands(), [UiCommand::MoveQueue { ids: vec![2, 4], before: Some(3) }]);
+    assert_eq!(picks(&r), [1, 2]);
+    // What plays cannot be dragged, alone or among the picks.
+    r.ui.lib.multi.clear();
+    drag(&mut r, 0, 3, 0.9);
+    assert!(r.ui.take_commands().is_empty());
+    // A row that is not picked goes alone, and the picks go.
+    r.ui.lib.multi.toggle(1);
+    drag(&mut r, 3, 4, 0.9);
+    assert_eq!(r.ui.take_commands().len(), 1);
+    assert!(picks(&r).is_empty());
+}
+
+#[test]
+fn escape_cancels_a_drag() {
+    let mut r = queue_rig();
+    let (x, y) = center(r.ent_rect(1));
+    let (_, y3) = center(r.ent_rect(3));
+    r.handle(InputEvent::PointerMove { x, y });
+    r.handle(InputEvent::PointerDown { x, y, button: PointerButton::Primary });
+    r.handle(InputEvent::PointerMove { x, y: y3 });
+    r.key(Key::Escape);
+    r.handle(InputEvent::PointerUp { x, y: y3, button: PointerButton::Primary });
+    assert!(r.ui.take_commands().is_empty());
+    assert_eq!(r.ui.lib_state().view(), View::Queue, "and does not leave the view");
+}
+
+#[test]
+fn playlist_entries_and_playlists_are_dragged_too() {
+    let (mut r, pl) = playlist_rig(6, 2);
+    r.ents();
+    let ids: Vec<u32> = r.lib.playlists().iter().map(|p| p.id).collect();
+    drag(&mut r, 2, 0, 0.1);
+    assert_eq!(r.ui.take_commands(), [UiCommand::MovePlaylists { ids: vec![ids[2]], before: Some(ids[0]) }]);
+    r.ui.open_detail(Detail::Playlist(pl));
+    r.ents();
+    r.ui.lib.multi.toggle(0);
+    r.ui.lib.multi.toggle(1);
+    drag(&mut r, 0, 3, 0.9);
+    assert_eq!(r.ui.take_commands(), [UiCommand::MovePlaylistEntries { pl, indices: vec![0, 1], before: 4 }]);
+    assert_eq!(picks(&r), [2, 3]);
+    // Alt+Down moves the block on by one.
+    r.ui.lib.sel = Some(2);
+    r.key_mod(Key::Down, ALT);
+    assert_eq!(r.ui.take_commands(), [UiCommand::MovePlaylistEntries { pl, indices: vec![2, 3], before: 5 }]);
+    assert_eq!(picks(&r), [3, 4]);
+}
+
+#[test]
+fn a_drag_at_the_edge_scrolls_the_list() {
+    let (mut r, pl) = playlist_rig(60, 0);
+    r.ui.open_detail(Detail::Playlist(pl));
+    r.draw();
+    let (x, y) = center(r.ent_rect(1));
+    let bottom = geom_of(&mut r).m.body.bottom() - 2.0;
+    r.handle(InputEvent::PointerMove { x, y });
+    r.handle(InputEvent::PointerDown { x, y, button: PointerButton::Primary });
+    r.handle(InputEvent::PointerMove { x, y: bottom });
+    let m = r.m.clone();
+    for _ in 0..200 {
+        r.now += 16_000;
+        r.ui.update(r.now, &m);
+    }
+    assert!(r.ui.lib.scroll > 500.0, "{}", r.ui.lib.scroll);
+    r.handle(InputEvent::PointerUp { x, y: bottom, button: PointerButton::Primary });
+    let cmds = r.ui.take_commands();
+    assert!(
+        matches!(&cmds[..], [UiCommand::MovePlaylistEntries { indices, before, .. }] if indices == &[1] && *before > 15),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn shift_with_the_arrows_extends_from_where_the_keyboard_was() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    let n = r.ents().len();
+    for _ in 0..4 {
+        r.key(Key::Down);
+    }
+    assert_eq!(r.ui.lib_state().selected(), Some(3));
+    r.key_mod(Key::Down, SHIFT);
+    r.key_mod(Key::Down, SHIFT);
+    assert_eq!(picks(&r), [3, 4, 5]);
+    for _ in 0..3 {
+        r.key_mod(Key::Up, SHIFT);
+    }
+    assert_eq!(picks(&r), [2, 3], "back over the anchor");
+    r.key_mod(Key::Home, SHIFT);
+    assert_eq!(picks(&r), [0, 1, 2, 3]);
+    r.key_mod(Key::End, SHIFT);
+    assert_eq!(picks(&r), (3..n).collect::<Vec<_>>());
+    r.key_mod(Key::Other("PageUp".into()), SHIFT);
+    assert!(picks(&r).len() < n - 3 && picks(&r)[0] == 3);
+    r.key(Key::Up);
+    assert!(picks(&r).is_empty(), "a plain arrow drops them");
+    // Shift+Right is a seek in a list, and picks along the covers of a grid.
+    assert_eq!(r.key_mod(Key::Right, SHIFT), [Action::SeekBy(30_000)]);
+    r.ui.show_view(View::Albums);
+    r.ents();
+    r.key(Key::Home);
+    assert!(r.key_mod(Key::Right, SHIFT).is_empty());
+    assert_eq!(picks(&r), [0, 1]);
+}
+
+#[test]
+fn keys_act_on_every_picked_item() {
+    let mut r = Rig::new();
+    r.ui.show_view(View::Tracks);
+    r.ents();
+    r.key(Key::Home);
+    r.key_mod(Key::Down, SHIFT);
+    let play = |how| vec![Action::Lib(LibAction::Play(Scope::Selection, how))];
+    assert_eq!(r.key(Key::Enter), play(Enqueue::Now));
+    assert_eq!(r.key_mod(Key::Enter, SHIFT), play(Enqueue::Append));
+    assert_eq!(r.key_mod(Key::Enter, CTRL), play(Enqueue::Next));
+    assert!(r.key(Key::Other("Delete".into())).is_empty(), "nothing to remove from here");
+    assert_eq!(picks(&r), [0, 1]);
+    // Ctrl+Space unpicks the row the keyboard is on.
+    r.key_mod(Key::Space, CTRL);
+    assert_eq!(picks(&r), [0]);
+    // Rows of the queue are brought forward, not added again.
+    let mut r = queue_rig();
+    r.ui.lib.sel = Some(2);
+    r.key_mod(Key::Down, SHIFT);
+    let next = |q| Action::Lib(LibAction::QueueToNext(q));
+    assert_eq!(r.key_mod(Key::Enter, CTRL), [next(3), next(4)]);
+    assert_eq!(r.key(Key::Enter), [Action::PlayItem(3), next(4)]);
+    assert_eq!(r.key(Key::Other("Delete".into())), [Action::RemoveItem(3), Action::RemoveItem(4)]);
+}
+
+#[test]
+fn the_picks_stay_with_their_items_when_the_list_changes() {
+    let mut r = queue_rig();
+    r.ui.lib.multi.toggle(2);
+    r.ui.lib.multi.toggle(4);
+    r.ui.lib.sel = Some(4);
+    // The first song ended: the rest moves up one row.
+    let mut q = (*r.m.playlist).clone();
+    q.remove(0);
+    q[0].current = true;
+    r.m.playlist = alloc::rc::Rc::new(q);
+    r.m.queue_rev += 1;
+    r.ents();
+    assert_eq!(picks(&r), [1, 3]);
+    assert_eq!(r.ui.lib_state().selected(), Some(3));
+}
+
+#[test]
+fn right_click_on_another_row_drops_the_picks_and_every_list_offers_select_all() {
+    let labels = |r: &Rig| -> Vec<String> { r.ui.menu[0].items.iter().map(|m| m.label.clone()).collect() };
+    let mut r = Rig::new();
+    let song = r.lib.albums()[0].tracks[0];
+    let other = r.lib.albums()[1].tracks[0];
+    r.lib.toggle_favorite(song);
+    r.lib.toggle_favorite(other);
+    r.lib.create_playlist("A");
+    r.lib.create_playlist("B");
+    r.m = playing_model(&r.lib);
+    for v in [View::Albums, View::Artists, View::Tracks, View::Playlists, View::Queue, View::Favorites] {
+        r.ui.show_view(v);
+        let n = r.ents().len();
+        r.ui.lib.multi.toggle(0);
+        r.ui.lib.multi.toggle(1);
+        if n > 2 {
+            let (x, y) = center(r.ent_rect(2));
+            r.right_click(x, y);
+            assert!(picks(&r).is_empty(), "{v:?}");
+        } else {
+            let (x, y) = center(r.ent_rect(0));
+            r.right_click(x, y);
+        }
+        let l = labels(&r);
+        for want in ["Select all", "Select none"] {
+            assert!(l.iter().any(|x| x == want), "{v:?} {want}: {l:?}");
+        }
+        assert!(l.iter().any(|x| x == "Add to playlist"), "{v:?}: {l:?}");
+        r.key(Key::Escape);
+        r.ui.lib.multi.clear();
+    }
+    // One item: there is nothing to choose.
+    let (mut r, pl) = playlist_rig(1, 0);
+    r.ui.open_detail(Detail::Playlist(pl));
+    let (x, y) = center(r.ent_rect(0));
+    r.right_click(x, y);
+    assert!(!labels(&r).iter().any(|x| x == "Select all"));
+}
+
+#[test]
+fn a_long_list_of_playlists_scrolls_inside_the_window() {
+    let (mut r, _) = playlist_rig(1, 40);
+    r.ui.show_view(View::Tracks);
+    r.ents();
+    r.key_mod(Key::Char('a'), CTRL);
+    click_sel_btn(&mut r, SelAction::AddToPlaylist);
+    let p = &r.ui.menu[0];
+    assert_eq!(p.items.len(), 42, "every playlist and New playlist");
+    assert!(p.rect.y >= 0.0 && p.rect.bottom() <= 720.0, "{:?}", p.rect);
+    assert!(!p.shows(&p.rows[41]));
+    // The keyboard brings the last one into view, and it can be chosen; so does the wheel bring back the first.
+    r.key(Key::End);
+    let p = &r.ui.menu[0];
+    assert!(p.shows(&p.rows[41]));
+    let (x, y) = center(p.rows[41]);
+    r.handle(InputEvent::PointerMove { x, y });
+    r.handle(InputEvent::Wheel { dx: 0.0, dy: -5000.0 });
+    let p = &r.ui.menu[0];
+    assert!(p.shows(&p.rows[0]) && !p.shows(&p.rows[41]));
+    // The arrows at its ends turn the page (a phone has no wheel).
+    r.draw();
+    let f = r.ui.menu[0].rect;
+    for _ in 0..5 {
+        assert!(r.click(f.cx(), f.bottom() - 6.0).is_empty());
+    }
+    let p = &r.ui.menu[0];
+    assert!(p.shows(&p.rows[41]) && p.more() == (true, false));
+    r.click(f.cx(), f.y + 6.0);
+    assert!(!r.ui.menu[0].shows(&r.ui.menu[0].rows[41]));
+    r.key(Key::End);
+    let last = r.lib.playlists().last().unwrap().id;
+    assert_eq!(r.key(Key::Enter), [Action::Lib(LibAction::AddToPlaylist(last, Scope::Selection))]);
+}
+
+#[test]
+fn the_selection_bar_fits_a_phone_and_tapping_picks_after_select() {
+    let mut r = Rig::new();
+    r.ui.set_size(400, 800, 1.0);
+    r.ui.show_view(View::Tracks);
+    let (x, y) = center(r.ent_rect(0));
+    r.right_click(x, y);
+    let i = r.ui.menu[0].items.iter().position(|m| m.label == "Select").expect("Select");
+    let (mx, my) = center(r.ui.menu[0].rows[i]);
+    assert!(r.click(mx, my).is_empty());
+    let (x, y) = center(r.ent_rect(2));
+    assert!(r.click(x, y).is_empty(), "a tap picks instead of playing");
+    assert_eq!(picks(&r), [0, 2]);
+    r.draw();
+    let btns = &r.ui.lib.sel_btns;
+    assert_eq!(btns.len(), selection::bar_actions(View::Tracks, None).len());
+    assert!(btns.iter().all(|(_, b)| b.x >= 0.0 && b.right() <= 400.0), "{btns:?}");
 }

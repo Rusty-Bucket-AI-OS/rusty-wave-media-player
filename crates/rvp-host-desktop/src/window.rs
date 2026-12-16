@@ -504,7 +504,10 @@ impl ApplicationHandler for Handler {
                 self.wants_tick = true;
             }
             WindowEvent::Focused(on) => self.push(InputEvent::Focus(on)),
-            WindowEvent::ModifiersChanged(m) => self.modifiers = Self::modifiers_from(m.state()),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = Self::modifiers_from(m.state());
+                self.push(InputEvent::Modifiers(self.modifiers));
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(key) = map_key(&event.logical_key) {
                     let mods = self.modifiers;

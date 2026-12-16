@@ -211,9 +211,10 @@ impl App {
         );
         let a = self.audio_settings();
         j += &format!(
-            "\"audio\":{{\"crossfade\":{},\"crossfade_secs\":{},\"auto_level\":{},\"target_lufs\":{},\"level_mode\":\"{}\",\"echo_skip\":{},\"gain_db\":{},\"crossfading\":{},\"library_measured\":{},\"library_unmeasured\":{}}},",
+            "\"audio\":{{\"crossfade\":{},\"crossfade_secs\":{},\"crossfade_video\":{},\"auto_level\":{},\"target_lufs\":{},\"level_mode\":\"{}\",\"echo_skip\":{},\"gain_db\":{},\"crossfading\":{},\"library_measured\":{},\"library_unmeasured\":{}}},",
             a.crossfade,
             a.crossfade_secs,
+            a.crossfade_video,
             a.auto_level,
             a.target_lufs,
             if a.level_mode == rvp_core::LevelMode::Album { "album" } else { "track" },

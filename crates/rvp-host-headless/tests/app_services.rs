@@ -435,6 +435,8 @@ fn the_right_click_menu_reaches_the_update_check() {
     r.send(InputEvent::PointerMove { x: 600.0, y: 300.0 });
     r.send(InputEvent::PointerDown { x: 600.0, y: 300.0, button: PointerButton::Secondary });
     r.send(InputEvent::PointerUp { x: 600.0, y: 300.0, button: PointerButton::Secondary });
+    // The menu is taller than this window: its last entries are a turn of the wheel away.
+    r.send(InputEvent::Wheel { dx: 0.0, dy: 2000.0 });
     let rows = r.app.ui().menu_rows();
     let (_, rect, enabled) = rows
         .iter()

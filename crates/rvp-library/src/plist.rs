@@ -200,6 +200,40 @@ impl Library {
         }
     }
 
+    /// Move the entries at `indices` as one block, in their order, to right before the entry at `before` (the length: to the end).
+    /// Returns where the block begins now, if there was anything to move.
+    pub fn playlist_move_block(&mut self, id: u32, indices: &[usize], before: usize) -> Option<usize> {
+        let p = self.playlists.iter_mut().find(|p| p.id == id)?;
+        let picked = |i: usize| indices.contains(&i);
+        let at = (0..before.min(p.entries.len())).filter(|&i| !picked(i)).count();
+        let mut stay = Vec::with_capacity(p.entries.len());
+        let mut block = Vec::new();
+        for (i, e) in core::mem::take(&mut p.entries).into_iter().enumerate() {
+            if picked(i) { block.push(e) } else { stay.push(e) }
+        }
+        let any = !block.is_empty();
+        stay.splice(at..at, block);
+        p.entries = stay;
+        if any {
+            self.playlists_dirty = true;
+            self.rev += 1;
+        }
+        any.then_some(at)
+    }
+
+    /// Put the playlists `ids` as one block, in their order, right before playlist `before` (`None`: at the end).
+    pub fn move_playlists(&mut self, ids: &[u32], before: Option<u32>) {
+        let end = self.playlists.len();
+        let to = before.and_then(|b| self.playlists.iter().position(|p| p.id == b)).unwrap_or(end);
+        let at = self.playlists[..to].iter().filter(|p| !ids.contains(&p.id)).count();
+        let (block, mut stay): (Vec<_>, Vec<_>) =
+            core::mem::take(&mut self.playlists).into_iter().partition(|p| ids.contains(&p.id));
+        stay.splice(at..at, block);
+        self.playlists = stay;
+        self.playlists_dirty = true;
+        self.rev += 1;
+    }
+
     /// Replace the entries of a playlist with `tracks` (saving the queue over an existing playlist).
     pub fn playlist_set(&mut self, id: u32, tracks: &[TrackId]) {
         let entries: Vec<PlEntry> = tracks.iter().filter_map(|&t| self.entry_for(t)).collect();
@@ -425,5 +459,35 @@ mod tests {
         assert_eq!(ListFormat::from_name("a.M3U8"), Some(ListFormat::M3u8));
         assert_eq!(ListFormat::from_name("a.pls"), Some(ListFormat::Pls));
         assert_eq!(ListFormat::from_name("a.mp3"), None);
+    }
+
+    #[test]
+    fn blocks_of_entries_and_whole_playlists_move_together() {
+        let mut l = Library::new();
+        let id = l.create_playlist("a");
+        let e =
+            |n: usize| PlEntry { path: alloc::format!("{n}.mp3"), title: None, seconds: None, track: None };
+        l.playlist_add_entries(id, (0..6).map(e).collect());
+        let names = |l: &Library| -> String {
+            l.playlist(id).unwrap().entries.iter().map(|e| e.path.chars().next().unwrap()).collect()
+        };
+        assert_eq!(l.playlist_move_block(id, &[4, 1], 3), Some(2));
+        assert_eq!(names(&l), "021435");
+        assert_eq!(l.playlist_move_block(id, &[0], 6), Some(5));
+        assert_eq!(names(&l), "214350");
+        assert_eq!(l.playlist_move_block(id, &[2, 3], 0), Some(0));
+        assert_eq!(names(&l), "432150");
+        assert_eq!(l.playlist_move_block(id, &[], 2), None);
+        assert_eq!(l.playlist_move_block(99, &[0], 2), None);
+        let (b, c) = (l.create_playlist("b"), l.create_playlist("c"));
+        l.move_playlists(&[c], Some(id));
+        assert_eq!(l.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [c, id, b]);
+        l.move_playlists(&[c, id], None);
+        assert_eq!(l.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [b, c, id]);
+        // The order is what is saved.
+        let bytes = l.save_playlists();
+        let mut again = Library::new();
+        again.load_playlists(&bytes).unwrap();
+        assert_eq!(again.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [b, c, id]);
     }
 }

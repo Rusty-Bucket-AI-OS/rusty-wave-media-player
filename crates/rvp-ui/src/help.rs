@@ -82,7 +82,23 @@ pub fn library_keys() -> Vec<LibKey> {
         k("Shift+Enter", "Add the selected item to the end of the queue", LIBRARY, None, false),
         k("Ctrl+Enter", "Play the selected item next", LIBRARY, None, false),
         k("Delete", "Remove the item from the queue, a playlist or the history", LIBRARY, None, false),
-        k("Alt+Up / Alt+Down", "Move an item in the queue or a playlist", LIBRARY, None, false),
+        k(
+            "Alt+Up / Alt+Down",
+            "Move an item (or all picked ones) in the queue, a playlist or the list of playlists",
+            LIBRARY,
+            None,
+            false
+        ),
+        k(
+            "Shift+Arrows, Home, End, Page Up, Page Down",
+            "Pick a range of items (Shift+Left and Shift+Right in grids only)",
+            LIBRARY,
+            None,
+            false
+        ),
+        k("Ctrl+Space", "Pick or unpick the item the keyboard is on", LIBRARY, None, false),
+        k("Ctrl+A", "Pick every item of the list", LIBRARY, None, false),
+        k("Esc", "Unpick everything, or cancel a drag", LIBRARY, None, false),
         k("Menu key / Shift+F10", "Open the menu of the selected item", LIBRARY, None, false),
         k(
             "Ctrl+B",
@@ -205,6 +221,11 @@ pub fn help_sections(app: &AppModel) -> Vec<HelpSection> {
     }
     for (keys, what) in [
         ("Click", "Press a button, pick an item"),
+        ("Ctrl+Click / Shift+Click", "Pick or unpick an item; pick a range"),
+        (
+            "Drag a row",
+            "Sort the queue, a playlist or the list of playlists; a picked row takes all picked ones along",
+        ),
         ("Double-click", "Play an item; on the picture, go fullscreen"),
         ("Right-click", "Open the menu of what is under the pointer"),
         ("Wheel", "Scroll a list; volume over the picture; seek over the seek bar"),

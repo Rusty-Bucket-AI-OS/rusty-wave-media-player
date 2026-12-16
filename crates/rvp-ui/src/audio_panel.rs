@@ -28,6 +28,8 @@ pub enum AudioControl {
     Crossfade,
     /// The crossfade length slider.
     CrossfadeLength,
+    /// The "crossfade video playlists" switch.
+    CrossfadeVideo,
     /// The "echo out on skip" switch.
     EchoSkip,
     /// The automatic level switch.
@@ -43,9 +45,10 @@ pub enum AudioControl {
 }
 
 /// The controls in tab order.
-const ORDER: [AudioControl; 7] = [
+const ORDER: [AudioControl; 8] = [
     AudioControl::Crossfade,
     AudioControl::CrossfadeLength,
+    AudioControl::CrossfadeVideo,
     AudioControl::EchoSkip,
     AudioControl::AutoLevel,
     AudioControl::Target,
@@ -59,6 +62,7 @@ impl AudioControl {
         match self {
             AudioControl::Crossfade => "crossfade",
             AudioControl::CrossfadeLength => "crossfade_length",
+            AudioControl::CrossfadeVideo => "crossfade_video",
             AudioControl::EchoSkip => "echo_skip",
             AudioControl::AutoLevel => "auto_level",
             AudioControl::Target => "target",
@@ -96,7 +100,7 @@ pub struct AudioPanelGeom {
     /// Every control: the area that reacts to the pointer, and the drawn part of it (a switch, a slider track, the segments).
     pub controls: Vec<(AudioControl, RectF, RectF)>,
     /// Rows: `(label, description or value)` text positions are derived from these tops.
-    pub rows: [f32; 6],
+    pub rows: [f32; 7],
     /// The rule between the two groups.
     pub rule_y: f32,
     /// The footer line's centre.
@@ -154,7 +158,9 @@ impl Ui {
         let (w, h) = (self.w as f32, self.h as f32);
         let pad = 28.0 * s;
         let cw = (480.0f32).min(w / s - 32.0).max(280.0) * s;
-        let ch = 586.0 * s;
+        // A short window (a laptop's browser page) gets the rows closer together, so that Done stays on screen.
+        let k = ((h / s - 16.0 - 154.0) / 498.0).clamp(0.8, 1.0) * s;
+        let ch = 154.0 * s + 498.0 * k;
         let card = RectF::new(((w - cw) * 0.5).max(0.0), ((h - ch) * 0.5).max(8.0 * s), cw, ch);
         let close =
             RectF::new(card.right() - pad - 32.0 * s + 8.0 * s, card.y + 18.0 * s, 36.0 * s, 36.0 * s);
@@ -162,13 +168,14 @@ impl Ui {
         let inner = card.w - 2.0 * pad;
         // Row tops.
         let r_cross = card.y + 76.0 * s;
-        let r_len = r_cross + 66.0 * s;
-        let r_echo = r_len + 74.0 * s;
-        let rule_y = r_echo + 66.0 * s;
-        let r_auto = rule_y + 12.0 * s;
-        let r_target = r_auto + 66.0 * s;
-        let r_mode = r_target + 74.0 * s;
-        let footer_top = r_mode + 84.0 * s;
+        let r_len = r_cross + 66.0 * k;
+        let r_video = r_len + 74.0 * k;
+        let r_echo = r_video + 66.0 * k;
+        let rule_y = r_echo + 66.0 * k;
+        let r_auto = rule_y + 12.0 * k;
+        let r_target = r_auto + 66.0 * k;
+        let r_mode = r_target + 74.0 * k;
+        let footer_top = r_mode + 74.0 * k + 10.0 * s;
         let switch = |row: f32| RectF::new(x0 + inner - 48.0 * s, row + 18.0 * s, 48.0 * s, 28.0 * s);
         let slider = |row: f32| RectF::new(x0, row + 46.0 * s, inner, 6.0 * s);
         let seg = RectF::new(x0 + inner - 176.0 * s, r_mode + 14.0 * s, 176.0 * s, 38.0 * s);
@@ -177,10 +184,11 @@ impl Ui {
         let slider_hit =
             |tr: RectF| RectF::new(tr.x - 12.0 * s, tr.cy() - 16.0 * s, tr.w + 24.0 * s, 32.0 * s);
         let mut controls = alloc::vec![
-            (AudioControl::Crossfade, hit_row(r_cross, 62.0 * s), switch(r_cross)),
+            (AudioControl::Crossfade, hit_row(r_cross, 62.0 * k), switch(r_cross)),
             (AudioControl::CrossfadeLength, slider_hit(slider(r_len)), slider(r_len)),
-            (AudioControl::EchoSkip, hit_row(r_echo, 62.0 * s), switch(r_echo)),
-            (AudioControl::AutoLevel, hit_row(r_auto, 62.0 * s), switch(r_auto)),
+            (AudioControl::CrossfadeVideo, hit_row(r_video, 62.0 * k), switch(r_video)),
+            (AudioControl::EchoSkip, hit_row(r_echo, 62.0 * k), switch(r_echo)),
+            (AudioControl::AutoLevel, hit_row(r_auto, 62.0 * k), switch(r_auto)),
             (AudioControl::Target, slider_hit(slider(r_target)), slider(r_target)),
             (AudioControl::Mode, seg, seg),
             (AudioControl::Done, done, done),
@@ -193,7 +201,7 @@ impl Ui {
             card,
             close,
             controls,
-            rows: [r_cross, r_len, r_echo, r_auto, r_target, r_mode],
+            rows: [r_cross, r_len, r_video, r_echo, r_auto, r_target, r_mode],
             rule_y,
             footer_cy: done.cy(),
         }
@@ -243,6 +251,7 @@ impl Ui {
     fn audio_activate(&mut self, c: AudioControl, model: &UiModel, out: &mut Vec<Action>) {
         match c {
             AudioControl::Crossfade => out.push(Action::SetCrossfade(!model.audio.crossfade)),
+            AudioControl::CrossfadeVideo => out.push(Action::SetCrossfadeVideo(!model.audio.crossfade_video)),
             AudioControl::EchoSkip => out.push(Action::SetEchoSkip(!model.audio.echo_skip)),
             AudioControl::AutoLevel => out.push(Action::SetAutoLevel(!model.audio.auto_level)),
             AudioControl::Mode => out.push(Action::SetLevelMode(match model.audio.level_mode {
@@ -405,13 +414,19 @@ impl Ui {
                     }
                 } else if matches!(
                     cur,
-                    AudioControl::Crossfade | AudioControl::AutoLevel | AudioControl::EchoSkip
+                    AudioControl::Crossfade
+                        | AudioControl::CrossfadeVideo
+                        | AudioControl::AutoLevel
+                        | AudioControl::EchoSkip
                 ) && dir != 0
                 {
                     // A switch: Right is on, Left is off.
                     let on = dir > 0;
                     let (is_on, action) = match cur {
                         AudioControl::Crossfade => (model.audio.crossfade, Action::SetCrossfade(on)),
+                        AudioControl::CrossfadeVideo => {
+                            (model.audio.crossfade_video, Action::SetCrossfadeVideo(on))
+                        }
                         AudioControl::EchoSkip => (model.audio.echo_skip, Action::SetEchoSkip(on)),
                         _ => (model.audio.auto_level, Action::SetAutoLevel(on)),
                     };
@@ -491,11 +506,22 @@ impl Ui {
             !a.crossfade,
             hot(AudioControl::CrossfadeLength),
         );
-        // Echo out on skip.
+        // Videos too.
         row_text(
             self,
             fb,
             g.rows[2],
+            "Crossfade video playlists",
+            "Fade videos into each other as well",
+            !a.crossfade,
+        );
+        let sw = g.control(AudioControl::CrossfadeVideo).1;
+        self.draw_switch(fb, sw, a.crossfade_video, hot(AudioControl::CrossfadeVideo));
+        // Echo out on skip.
+        row_text(
+            self,
+            fb,
+            g.rows[3],
             "Echo out on skip",
             "Throw a skipped song into a fading echo as the next one starts",
             false,
@@ -504,7 +530,7 @@ impl Ui {
         // The rule between the groups.
         fb.fill_rect_paint(RectF::new(x0, g.rule_y, inner, 1.0 * s), Paint::Solid(t::border_subtle()), 1.0);
         // Automatic level.
-        row_text(self, fb, g.rows[3], "Auto-level", "Play every song at the same loudness", false);
+        row_text(self, fb, g.rows[4], "Auto-level", "Play every song at the same loudness", false);
         self.draw_switch(
             fb,
             g.control(AudioControl::AutoLevel).1,
@@ -514,7 +540,7 @@ impl Ui {
         let (_, tr) = g.control(AudioControl::Target);
         self.draw_slider_row(
             fb,
-            g.rows[4],
+            g.rows[5],
             x0,
             inner,
             "Target",
@@ -530,7 +556,7 @@ impl Ui {
         row_text(
             self,
             fb,
-            g.rows[5],
+            g.rows[6],
             "Level by",
             if a.level_mode == LevelMode::Album {
                 "Albums keep their own balance"
@@ -566,7 +592,10 @@ impl Ui {
         if let Some(c) = focus {
             let (hit, drawn) = g.control(c);
             let r = match c {
-                AudioControl::Crossfade | AudioControl::AutoLevel | AudioControl::EchoSkip => drawn,
+                AudioControl::Crossfade
+                | AudioControl::CrossfadeVideo
+                | AudioControl::AutoLevel
+                | AudioControl::EchoSkip => drawn,
                 AudioControl::CrossfadeLength | AudioControl::Target => hit,
                 AudioControl::Mode | AudioControl::Done | AudioControl::Back => drawn,
             };
@@ -719,6 +748,12 @@ mod tests {
         ui.draw_audio_panel(&mut fb, &m);
         assert_eq!(key(&mut ui, &m, Key::Escape, false), vec![]);
         assert!(!ui.audio_settings_open());
+        // So does a short one (a laptop's browser page): Done is on screen.
+        ui.set_size(1280, 600, 1.0);
+        ui.open_audio_settings();
+        let g = ui.audio_panel_geom();
+        assert!(g.card.bottom() <= 600.0, "{:?}", g.card);
+        ui.close_audio_settings();
         // Narrow windows still fit it.
         ui.set_size(360, 800, 2.0);
         ui.open_audio_settings();
@@ -736,13 +771,15 @@ mod tests {
         // The crossfade switch, anywhere on its row.
         let (hit, _) = (g.controls[0].1, g.controls[0].2);
         assert_eq!(click(&mut ui, &m, hit.x + 40.0, hit.cy()), vec![Action::SetCrossfade(true)]);
-        let (_, esw) = (g.controls[2].1, g.controls[2].2);
+        let vsw = g.controls[2].2;
+        assert_eq!(click(&mut ui, &m, vsw.cx(), vsw.cy()), vec![Action::SetCrossfadeVideo(true)]);
+        let (_, esw) = (g.controls[3].1, g.controls[3].2);
         assert_eq!(
             click(&mut ui, &m, esw.cx(), esw.cy()),
             vec![Action::SetEchoSkip(false)],
             "on by default, so a click turns it off"
         );
-        let (_, sw) = (g.controls[3].1, g.controls[3].2);
+        let (_, sw) = (g.controls[4].1, g.controls[4].2);
         assert_eq!(click(&mut ui, &m, sw.cx(), sw.cy()), vec![Action::SetAutoLevel(true)]);
         // The length slider: its ends are 2 s and 10 s, the middle 6 s, and a drag follows the pointer in whole steps.
         let tr = g.controls[1].2;
@@ -761,11 +798,11 @@ mod tests {
         ));
         assert_eq!(out, vec![Action::SetCrossfadeSecs(6), Action::SetCrossfadeSecs(9)]);
         // The target slider spans -23 to -10.
-        let tg = g.controls[4].2;
+        let tg = g.controls[5].2;
         assert_eq!(click(&mut ui, &m, tg.x, tg.cy()), vec![Action::SetTargetLufs(-23)]);
         assert_eq!(click(&mut ui, &m, tg.right(), tg.cy()), vec![Action::SetTargetLufs(-10)]);
         // The segmented control: left half track, right half album (nothing if it is already so).
-        let seg = g.controls[5].2;
+        let seg = g.controls[6].2;
         assert_eq!(
             click(&mut ui, &m, seg.x + seg.w * 0.75, seg.cy()),
             vec![Action::SetLevelMode(LevelMode::Album)]
@@ -785,7 +822,7 @@ mod tests {
         let g = ui.audio_panel_geom();
         click(&mut ui, &m, g.card.x + 10.0, g.card.y + g.card.h * 0.5);
         assert!(ui.audio_settings_open());
-        let done = g.controls[6].2;
+        let done = g.controls[7].2;
         click(&mut ui, &m, done.cx(), done.cy());
         assert!(!ui.audio_settings_open());
         ui.open_audio_settings();
@@ -806,14 +843,15 @@ mod tests {
         // Tab walks the controls in order and wraps; Shift+Tab goes back.
         let tab = Key::Other("Tab".into());
         let mut seen = vec![ui.audio_panel_focus().unwrap()];
-        for _ in 0..7 {
+        for _ in 0..8 {
             key(&mut ui, &m(a), tab.clone(), false);
             seen.push(ui.audio_panel_focus().unwrap());
         }
         assert_eq!(seen[0], AudioControl::Crossfade);
-        assert_eq!(seen[2], AudioControl::EchoSkip);
-        assert_eq!(seen[6], AudioControl::Done);
-        assert_eq!(seen[7], AudioControl::Crossfade);
+        assert_eq!(seen[2], AudioControl::CrossfadeVideo);
+        assert_eq!(seen[3], AudioControl::EchoSkip);
+        assert_eq!(seen[7], AudioControl::Done);
+        assert_eq!(seen[8], AudioControl::Crossfade);
         key(&mut ui, &m(a), tab.clone(), true);
         assert_eq!(ui.audio_panel_focus(), Some(AudioControl::Done));
         key(&mut ui, &m(a), Key::Up, false);
@@ -836,6 +874,10 @@ mod tests {
         assert_eq!(key(&mut ui, &m(a), Key::End, false), vec![Action::SetCrossfadeSecs(10)]);
         a.crossfade_secs = 10;
         assert_eq!(key(&mut ui, &m(a), Key::Right, false), vec![]);
+        // Crossfade video playlists: a switch, off by default.
+        key(&mut ui, &m(a), Key::Down, false);
+        assert_eq!(key(&mut ui, &m(a), Key::Space, false), vec![Action::SetCrossfadeVideo(true)]);
+        assert_eq!(key(&mut ui, &m(a), Key::Left, false), vec![]);
         // Echo out on skip: a switch, on by default.
         key(&mut ui, &m(a), Key::Down, false);
         assert_eq!(ui.audio_panel_focus(), Some(AudioControl::EchoSkip));

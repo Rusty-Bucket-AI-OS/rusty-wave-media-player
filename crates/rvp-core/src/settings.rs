@@ -5,6 +5,9 @@
 //! and numbers are clamped to their ranges, so a hand-edited or newer file never makes loading fail.
 use alloc::string::String;
 
+/// Version of the saved text. 2 (2026-12-16) added `crossfade_video`; a version 1 text loads with it off, which is how it played then.
+pub const SETTINGS_VERSION: u32 = 2;
+
 /// Storage key the application keeps [`AudioSettings`] under.
 pub const SETTINGS_KEY: &str = "settings/audio";
 
@@ -35,6 +38,9 @@ pub struct AudioSettings {
     pub crossfade: bool,
     /// Length of the fade, seconds ([`CROSSFADE_MIN_SECS`] to [`CROSSFADE_MAX_SECS`]).
     pub crossfade_secs: u8,
+    /// "Crossfade video playlists": the crossfade also joins items with a picture (the sound blends, the picture changes in the
+    /// middle of the fade). Off by default: a video plays to its end.
+    pub crossfade_video: bool,
     /// Bring everything to the same loudness.
     pub auto_level: bool,
     /// The loudness aimed at, LUFS ([`TARGET_MIN_LUFS`] to [`TARGET_MAX_LUFS`]).
@@ -51,6 +57,7 @@ impl Default for AudioSettings {
         Self {
             crossfade: false,
             crossfade_secs: 5,
+            crossfade_video: false,
             auto_level: false,
             target_lufs: -14,
             level_mode: LevelMode::Track,
@@ -70,9 +77,11 @@ impl AudioSettings {
     /// The text to save.
     pub fn to_text(&self) -> String {
         alloc::format!(
-            "rvp-audio-settings 1\ncrossfade={}\ncrossfade_secs={}\nauto_level={}\ntarget_lufs={}\nlevel_mode={}\necho_skip={}\n",
+            "rvp-audio-settings {}\ncrossfade={}\ncrossfade_secs={}\ncrossfade_video={}\nauto_level={}\ntarget_lufs={}\nlevel_mode={}\necho_skip={}\n",
+            SETTINGS_VERSION,
             self.crossfade as u8,
             self.crossfade_secs,
+            self.crossfade_video as u8,
             self.auto_level as u8,
             self.target_lufs,
             match self.level_mode {
@@ -83,15 +92,19 @@ impl AudioSettings {
         )
     }
 
-    /// Read saved text. `None` if it is not settings at all (no version line); otherwise whatever could be understood on top
+    /// The version of saved text: `None` if it is not settings at all.
+    pub fn text_version(text: &str) -> Option<u32> {
+        let v = text.lines().next()?.trim().strip_prefix("rvp-audio-settings")?.trim();
+        // A version line without a readable number is the oldest.
+        Some(v.parse().unwrap_or(1))
+    }
+
+    /// Read saved text of any version. `None` if it is not settings at all (no version line); otherwise whatever could be understood on top
     /// of the defaults.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
-        if !lines.next()?.trim().starts_with("rvp-audio-settings") {
-            return None;
-        }
+        let version = Self::text_version(text)?;
         let mut s = Self::default();
-        for line in lines {
+        for line in text.lines().skip(1) {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
             let flag = || match v {
@@ -101,6 +114,8 @@ impl AudioSettings {
             };
             match k {
                 "crossfade" => s.crossfade = flag().unwrap_or(s.crossfade),
+                // Version 1 had no such setting: whatever such a line says was not written by us.
+                "crossfade_video" if version >= 2 => s.crossfade_video = flag().unwrap_or(s.crossfade_video),
                 "auto_level" => s.auto_level = flag().unwrap_or(s.auto_level),
                 "echo_skip" => s.echo_skip = flag().unwrap_or(s.echo_skip),
                 "crossfade_secs" => s.crossfade_secs = v.parse().unwrap_or(s.crossfade_secs),
@@ -128,6 +143,7 @@ mod tests {
         let s = AudioSettings {
             crossfade: true,
             crossfade_secs: 8,
+            crossfade_video: true,
             auto_level: true,
             target_lufs: -18,
             level_mode: LevelMode::Album,
@@ -139,6 +155,28 @@ mod tests {
         assert!(AudioSettings::from_text(old).unwrap().echo_skip);
         let d = AudioSettings::default();
         assert_eq!(AudioSettings::from_text(&d.to_text()), Some(d));
+    }
+
+    #[test]
+    fn version_1_text_migrates_with_video_crossfade_off() {
+        let old = "rvp-audio-settings 1\ncrossfade=1\ncrossfade_secs=7\nauto_level=1\ntarget_lufs=-16\nlevel_mode=album\necho_skip=0\n";
+        assert_eq!(AudioSettings::text_version(old), Some(1));
+        let s = AudioSettings::from_text(old).unwrap();
+        let want = AudioSettings {
+            crossfade: true,
+            crossfade_secs: 7,
+            crossfade_video: false,
+            auto_level: true,
+            target_lufs: -16,
+            level_mode: LevelMode::Album,
+            echo_skip: false,
+        };
+        assert_eq!(s, want);
+        assert_eq!(AudioSettings::text_version(&s.to_text()), Some(SETTINGS_VERSION));
+        assert!(
+            !AudioSettings::from_text("rvp-audio-settings 1\ncrossfade_video=1\n").unwrap().crossfade_video
+        );
+        assert_eq!(AudioSettings::text_version("other"), None);
     }
 
     #[test]

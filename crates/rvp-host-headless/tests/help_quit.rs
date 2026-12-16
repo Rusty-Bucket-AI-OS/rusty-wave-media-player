@@ -102,7 +102,10 @@ fn the_about_pages_suggestion_links_open_x_and_the_github_issues() {
         .collect();
     assert_eq!(
         urls,
-        ["https://x.com/djunicorntears", "https://github.com/unicorntearsproject/rusty-media-player/issues"]
+        [
+            "https://x.com/djunicorntears",
+            "https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player/issues"
+        ]
     );
 }
 

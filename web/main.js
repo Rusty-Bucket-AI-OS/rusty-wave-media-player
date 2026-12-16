@@ -454,7 +454,8 @@ canvas.addEventListener("pointerdown", (e) => {
   audio.unlock();
   if (e.button === 0) canvas.setPointerCapture(e.pointerId);
   const [x, y] = pos(e);
-  player.pointer_down(x, y, e.button);
+  const mods = (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  player.pointer_down(x, y, e.button, mods);
   effects();
   if (e.button !== 0) e.preventDefault();
 });

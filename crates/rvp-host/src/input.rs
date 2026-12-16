@@ -140,4 +140,7 @@ pub enum InputEvent {
     DragOver(bool),
     /// Window focus changed.
     Focus(bool),
+    /// The modifier keys held now (sent when they change, and by hosts whose pointer events carry them, right before a press):
+    /// Ctrl/Cmd+click and Shift+click pick items in the library's lists.
+    Modifiers(Modifiers),
 }

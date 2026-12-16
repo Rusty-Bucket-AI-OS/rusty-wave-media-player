@@ -5,7 +5,7 @@ use super::menus;
 use super::rows::{EntKind, RowKind};
 use super::{
     Detail, Enqueue, LibAction, LibCtx, LibDrag, LibHit, Mode, NavEntry, Prompt, PromptKind, Scope,
-    UiCommand, VideoSort, View, VizReturn, Zone, rows_key,
+    SelAction, UiCommand, VideoSort, View, VizReturn, Zone, rows_key,
 };
 use crate::actions::{Action, MenuItem, shortcut_for};
 use crate::gfx::RectF;
@@ -259,6 +259,7 @@ impl Ui {
         }
         self.lib.scroll = 0.0;
         self.lib.sel = None;
+        self.lib.multi.clear();
         self.lib.rows = None;
     }
 
@@ -317,9 +318,19 @@ impl Ui {
             Scope::AllTracks => lib.sorted_tracks(self.lib.track_sort, self.lib.track_asc),
             Scope::FavoriteTracks => lib.favorite_tracks(),
             Scope::FavoriteVideos => lib.favorite_videos(),
+            Scope::Selection => self.selection_tracks(ctx, model),
             Scope::ListFrom(_) | Scope::List => {
                 self.lib.rows.as_ref().map(|r| r.list.clone()).unwrap_or_default()
             }
+            Scope::QueueItem(q) => {
+                model.playlist.iter().find(|e| e.id == q).and_then(|e| e.track).into_iter().collect()
+            }
+            Scope::PlaylistEntry(pl, idx) => lib
+                .playlist(pl)
+                .and_then(|p| p.entries.get(idx as usize))
+                .and_then(|e| e.track)
+                .into_iter()
+                .collect(),
             Scope::Queue => model.playlist.iter().filter_map(|e| e.track).collect(),
         }
     }
@@ -359,18 +370,31 @@ impl Ui {
         let key = rows_key(&self.lib, model, ctx, &g.m);
         if self.lib.rows.as_ref().map(|r| &r.key) != Some(&key) {
             let rows = super::rows::build(&self.lib, model, ctx, &g.m, key);
+            // The same list with other contents or in another order (the queue moved on, a scan added songs, a sort): the picks and the
+            // selected row stay with their items, not with their places.
+            let same = |o: &super::rows::Rows| (o.key.view, o.key.detail) == (rows.key.view, rows.key.detail);
+            if let Some(old) = self.lib.rows.take().filter(same) {
+                self.lib.multi.remap(|i| old.find_in(i, &rows));
+                self.lib.sel = self.lib.sel.map(|i| old.find_in(i, &rows).unwrap_or(i));
+            }
             self.lib.rows = Some(rows);
         }
         let (total, n) = self.lib.rows.as_ref().map_or((0.0, 0), |r| (r.total, r.ents.len()));
-        let max = (total - g.m.body.h).max(0.0);
+        let max = (total + self.sel_foot() - g.m.body.h).max(0.0);
         self.lib.scroll = self.lib.scroll.clamp(0.0, max);
         if self.lib.sel.is_some_and(|i| i >= n) {
             self.lib.sel = if n == 0 { None } else { Some(n - 1) };
         }
+        self.lib.multi.sync(self.lib.view, self.lib.detail, n);
     }
 
-    fn max_scroll(&self, g: &Geom) -> f32 {
-        self.lib.rows.as_ref().map_or(0.0, |r| (r.total - g.m.body.h).max(0.0))
+    pub(crate) fn max_scroll(&self, g: &Geom) -> f32 {
+        self.lib.rows.as_ref().map_or(0.0, |r| (r.total + self.sel_foot() - g.m.body.h).max(0.0))
+    }
+
+    /// The room the selection bar takes at the foot of the list, so that the last rows can be scrolled clear of it.
+    pub(crate) fn sel_foot(&self) -> f32 {
+        if self.lib.multi.is_empty() { 0.0 } else { 64.0 * self.scale }
     }
 
     /// Scroll so the entity `i` is fully visible.
@@ -381,7 +405,7 @@ impl Ui {
         }
         let rect = r.ent_rect(i, &g.m);
         let (top, bottom) = (rect.y, rect.y + rect.h + 8.0 * self.scale);
-        let h = g.m.body.h;
+        let h = g.m.body.h - self.sel_foot();
         if top < self.lib.scroll {
             self.lib.scroll = top - 8.0 * self.scale;
         } else if bottom > self.lib.scroll + h {
@@ -410,13 +434,16 @@ impl Ui {
         }
         for (pi, p) in self.menu.iter().enumerate().rev() {
             if p.rect.contains(x, y) {
-                for (ri, r) in p.rows.iter().enumerate() {
+                for (ri, r) in p.rows.iter().enumerate().filter(|(_, r)| p.shows(r)) {
                     if r.contains(x, y) {
                         return LibHit::Menu(pi, ri);
                     }
                 }
                 return LibHit::Menu(pi, usize::MAX);
             }
+        }
+        if let Some(i) = self.lib.sel_btns.iter().position(|(_, r)| r.contains(x, y)) {
+            return LibHit::SelBar(i);
         }
         let view = self.lib.view;
         // The bar (in the visualizer it floats over the picture and is only there while it shows).
@@ -525,7 +552,7 @@ impl Ui {
         }
         self.ensure_rows(model, ctx, g);
         let Some(rows) = &self.lib.rows else { return LibHit::None };
-        let max = (rows.total - g.m.body.h).max(0.0);
+        let max = (rows.total + self.sel_foot() - g.m.body.h).max(0.0);
         if max > 0.0 && x >= g.scroll_track.x - 8.0 * s && x <= g.m.body.right() {
             return LibHit::Scrollbar;
         }
@@ -653,6 +680,7 @@ impl Ui {
             InputEvent::Focus(f) => {
                 self.win_focused = *f;
                 if !*f {
+                    self.held = Modifiers::default();
                     self.lib.drag = None;
                     self.scrub = None;
                     self.pressed_lib = None;
@@ -680,6 +708,7 @@ impl Ui {
                     self.lib.prompt.is_some() || self.lib.tagform.is_some(),
                 );
                 let sel = self.lib.sel;
+                let picked = self.lib.multi.len();
                 self.lib_key(key, mods, *repeat, now_us, model, ctx, &mut out);
                 self.key_used = out.len() > before
                     || had_menu
@@ -691,6 +720,7 @@ impl Ui {
                     || self.lib.prompt.is_some()
                     || self.lib.tagform.is_some()
                     || sel != self.lib.sel
+                    || picked != self.lib.multi.len()
                     || self.lib.zone == Zone::Search
                     || matches!(key, Key::Escape | Key::Enter)
                     || matches!(key, Key::Other(n) if n == "Backspace" || n == "Tab");
@@ -710,7 +740,9 @@ impl Ui {
                 }
             }
             InputEvent::KeyUp { .. } => {}
+            InputEvent::Modifiers(m) => self.held = *m,
         }
+        self.expand_selection_actions(&mut out, ctx);
         out
     }
 
@@ -737,25 +769,9 @@ impl Ui {
                 return;
             }
             Some(LibDrag::Volume) => return,
-            Some(LibDrag::Reorder { from, to, grab_y, moved }) => {
-                let moved = moved || (y - grab_y).abs() > 8.0 * self.scale;
-                let mut to = to;
-                if moved {
-                    self.ensure_rows(model, ctx, &g);
-                    if let Some(rows) = &self.lib.rows {
-                        let by = y - g.m.body.y + self.lib.scroll;
-                        let n = rows.ents.len();
-                        // The entity under the pointer, or the end of the list when below it.
-                        let target = rows.ent_at(g.m.pad + 1.0, by, &g.m).or_else(|| {
-                            if by > rows.total - 40.0 * self.scale { n.checked_sub(1) } else { None }
-                        });
-                        if let Some(t) = target {
-                            to = t;
-                        }
-                    }
-                }
-                self.lib.drag = Some(LibDrag::Reorder { from, to, grab_y, moved });
-                self.dirty = true;
+            Some(LibDrag::Reorder { .. }) => {
+                self.ensure_rows(model, ctx, &g);
+                self.drag_rows(y, &g, model);
                 return;
             }
             None => {}
@@ -812,13 +828,33 @@ impl Ui {
                 if self.lib.prompt.is_some() || self.lib.tagform.is_some() {
                     return;
                 }
+                // A row that is not picked gets a menu of its own, and the picks go, as in a file manager.
+                if let LibHit::Ent(i) | LibHit::EntPlay(i) | LibHit::EntHeart(i) = hit {
+                    if !self.lib.multi.contains(i) {
+                        self.lib.multi.clear();
+                    }
+                }
                 let items = match hit {
-                    LibHit::Ent(i) | LibHit::EntPlay(i) => {
+                    // On one of several picked items the menu acts on the whole selection.
+                    LibHit::Ent(i) | LibHit::EntPlay(i) | LibHit::EntHeart(i) if self.lib.multi.len() > 1 => {
+                        self.lib.sel = Some(i);
+                        menus::selection_menu(self, ctx)
+                    }
+                    LibHit::Ent(i) | LibHit::EntPlay(i) | LibHit::EntHeart(i) => {
                         self.lib.sel = Some(i);
                         menus::ent_menu(self, i, model, ctx)
                     }
+                    LibHit::UpNext(i) => match self.up_next_items(model).get(i) {
+                        Some(e) => menus::queue_item_menu(self, e.id, model, ctx),
+                        None => menus::global_menu(self, model, ctx),
+                    },
                     LibHit::Rail(v) => {
-                        menus::rail_menu(v, self.lib.rail_collapsed, !g.m.phone && g.m.w >= 860.0 * s_)
+                        let wide = !g.m.phone && g.m.w >= 860.0 * s_;
+                        let mut m = menus::rail_menu(v, self.lib.rail_collapsed, wide);
+                        if v == View::Queue && !model.playlist.is_empty() {
+                            m.insert(1, menus::add_queue_to_playlist(ctx));
+                        }
+                        m
                     }
                     // The empty parts of the rail (and the toggle) offer to collapse or expand it.
                     LibHit::RailToggle
@@ -834,6 +870,7 @@ impl Ui {
                     LibHit::BarInfo | LibHit::Bar(_) | LibHit::Seek | LibHit::Volume => {
                         menus::global_menu(self, model, ctx)
                     }
+                    _ if g.m.body.contains(x, y) => menus::list_menu(self, model, ctx),
                     _ => menus::global_menu(self, model, ctx),
                 };
                 self.open_menu_at(items, x, y, None);
@@ -862,11 +899,9 @@ impl Ui {
                     return;
                 }
                 match hit {
+                    LibHit::Menu(pi, usize::MAX) => self.menu_page(pi, y),
                     LibHit::Ent(ei) | LibHit::EntPlay(ei)
-                        if matches!(hit, LibHit::Ent(_))
-                            && self.lib.rows.as_ref().is_some_and(|r| {
-                                matches!(r.ents[ei].kind, EntKind::Queue(_) | EntKind::PlEntry { .. })
-                            }) =>
+                        if self.movable(ei) && !self.held.ctrl && !self.held.logo && !self.held.shift =>
                     {
                         self.lib.drag = Some(LibDrag::Reorder { from: ei, to: ei, grab_y: y, moved: false });
                     }
@@ -937,20 +972,7 @@ impl Ui {
             }
             Some(LibDrag::Scroll { .. }) => return,
             Some(LibDrag::Reorder { from, to, moved: true, .. }) => {
-                // A drop on another row moves the item there.
-                if let Some(rows) = &self.lib.rows {
-                    if let (Some(a), true) = (rows.ents.get(from).copied(), to != from) {
-                        let d = (to as i32 - from as i32).clamp(-100, 100) as i8;
-                        match a.kind {
-                            EntKind::Queue(id) => out.push(Action::MoveItem(id, d)),
-                            EntKind::PlEntry { pl, idx } => {
-                                out.push(Action::Lib(LibAction::MovePlaylistEntry(pl, idx as u32, d)))
-                            }
-                            _ => {}
-                        }
-                        self.lib.sel = Some(to);
-                    }
-                }
+                self.drop_rows(from, to, model);
                 return;
             }
             Some(LibDrag::Reorder { .. }) => {} // not moved: it was a click
@@ -1024,6 +1046,11 @@ impl Ui {
             }
             LibHit::SortCol(c) => self.sort_by_column(c),
             LibHit::Button(id) => self.activate_button(id, model, ctx, out),
+            LibHit::SelBar(i) => {
+                if let Some(&(a, r)) = self.lib.sel_btns.get(i) {
+                    self.sel_bar_action(a, r, ctx, out);
+                }
+            }
             LibHit::Bar(b) => self.activate_bar(b, model, ctx, out),
             LibHit::BarInfo => self.show_view(View::NowPlaying),
             LibHit::Viz(i) => out.push(match i {
@@ -1039,7 +1066,27 @@ impl Ui {
                     out.push(Action::PlayItem(e.id));
                 }
             }
+            // Ctrl/Cmd+click toggles a pick, Shift+click picks a range; a plain click drops the picks and starts a new range here.
+            // The number (play) column of a row is no exception, or a range could start playback by a near miss.
+            LibHit::Ent(i) | LibHit::EntPlay(i) if (self.held.ctrl || self.held.logo) && self.held.shift => {
+                self.lib.multi.anchor_or(self.lib.sel.unwrap_or(i));
+                self.lib.sel = Some(i);
+                self.lib.multi.add_range_to(i);
+            }
+            LibHit::Ent(i) | LibHit::EntPlay(i)
+                if self.held.ctrl || self.held.logo || self.lib.multi.touch_mode() =>
+            {
+                self.lib.sel = Some(i);
+                self.lib.multi.toggle(i);
+            }
+            LibHit::Ent(i) | LibHit::EntPlay(i) if self.held.shift => {
+                self.lib.multi.anchor_or(self.lib.sel.unwrap_or(i));
+                self.lib.sel = Some(i);
+                self.lib.multi.range_to(i);
+            }
             LibHit::Ent(i) => {
+                self.lib.multi.clear();
+                self.lib.multi.anchor_or(i);
                 self.lib.sel = Some(i);
                 let double =
                     self.lib.last_click.is_some_and(|(li, t)| li == i && now_us - t <= DOUBLE_CLICK_US);
@@ -1067,6 +1114,9 @@ impl Ui {
     }
 
     fn lib_wheel(&mut self, dy: f32, model: &UiModel, ctx: &LibCtx<'_>, out: &mut Vec<Action>) {
+        if self.menu_wheel(dy) {
+            return;
+        }
         let g = self.lib_geom(model, ctx);
         let hover = self.lib.hover;
         if matches!(hover, LibHit::Seek) {
@@ -1084,6 +1134,9 @@ impl Ui {
             self.ensure_rows(model, ctx, &g);
             let max = self.max_scroll(&g);
             self.lib.scroll = (self.lib.scroll + dy).clamp(0.0, max);
+            if let (Some(LibDrag::Reorder { .. }), Some((_, y))) = (self.lib.drag, self.pointer) {
+                self.drag_rows(y, &g, model);
+            }
             return;
         }
         self.wheel_acc += dy;
@@ -1111,7 +1164,6 @@ impl Ui {
             self.lib.track_asc = true;
         }
         self.lib.scroll = 0.0;
-        self.lib.rows = None;
     }
 
     /// Set the sort of the Tracks view (from the sort menu).
@@ -1119,7 +1171,6 @@ impl Ui {
         self.lib.track_sort = by;
         self.lib.track_asc = asc;
         self.lib.scroll = 0.0;
-        self.lib.rows = None;
         self.dirty = true;
     }
 
@@ -1382,7 +1433,26 @@ impl Ui {
         }
         // Keys that mean the same everywhere in the library.
         match key {
+            // Esc lets go of dragged rows: they stay where they were.
+            Key::Escape if matches!(self.lib.drag, Some(LibDrag::Reorder { .. })) => {
+                self.lib.drag = None;
+                self.pressed_lib = None;
+                return;
+            }
             Key::Escape if self.lib.drawer => self.lib.drawer = false,
+            // Esc clears a multi-selection first; the next Esc goes back as before.
+            Key::Escape if !self.lib.multi.is_empty() => {
+                self.lib.multi.clear();
+                return;
+            }
+            // Ctrl/Cmd+A selects every entity of the list on screen.
+            Key::Char('a' | 'A') if (mods.ctrl || mods.logo) && !mods.alt && !mods.shift && nav_view => {
+                self.ensure_rows(model, ctx, &g);
+                let n = self.lib.rows.as_ref().map_or(0, |r| r.ents.len());
+                self.lib.multi.select_all(n);
+                self.dirty = true;
+                return;
+            }
             Key::Escape => {
                 if view == View::Visualizer
                     || self.lib.detail.is_some()
@@ -1448,6 +1518,9 @@ impl Ui {
         // Content. Ctrl+F hearts the selected song or video (what is playing when nothing is selected: the shortcut table's own action).
         if mods.ctrl && !mods.alt && !mods.logo && !mods.shift && matches!(key, Key::Char('f' | 'F')) {
             self.ensure_rows(model, ctx, &g);
+            if self.lib.multi.len() > 1 {
+                return out.push(Action::Lib(LibAction::FavoriteScope(Scope::Selection)));
+            }
             let item = self
                 .lib
                 .sel
@@ -1485,8 +1558,9 @@ impl Ui {
             }
         }
         if nav_view
-            && (plain || (mods.alt && !mods.ctrl) || (mods.ctrl && matches!(key, Key::Enter)))
-            && !(mods.shift && matches!(key, Key::Left | Key::Right))
+            && (plain || (mods.alt && !mods.ctrl) || (mods.ctrl && matches!(key, Key::Enter | Key::Space)))
+            // Shift+Left and Shift+Right pick along a row of covers; in a list they seek.
+            && !(mods.shift && matches!(key, Key::Left | Key::Right) && !self.on_grid())
             && self.list_key(key, mods, &g, model, ctx, out)
         {
             return;
@@ -1504,6 +1578,12 @@ impl Ui {
                 out.push(a);
             }
         }
+    }
+
+    /// The selected entity is a cover in a grid (not a row of a list).
+    fn on_grid(&self) -> bool {
+        let Some(rows) = &self.lib.rows else { return false };
+        self.lib.sel.is_some_and(|i| i < rows.ents.len() && !rows.is_list(i))
     }
 
     /// Keys that move around a list or grid and act on its selection. True if the key was used.
@@ -1549,26 +1629,23 @@ impl Ui {
             || matches!(key, Key::Other(k) if k == "PageDown" || k == "PageUp");
         if is_nav {
             if mods.alt {
-                // Alt+Up/Down moves an item of the queue or a playlist.
+                // Alt+Up/Down moves an item of the queue or a playlist (or every picked one).
                 if let (Some(i), Key::Up | Key::Down) = (cur, key) {
-                    let d = if matches!(key, Key::Up) { -1 } else { 1 };
-                    if let Some(e) = rows.ents.get(i) {
-                        match e.kind {
-                            EntKind::Queue(id) => {
-                                out.push(Action::MoveItem(id, d));
-                                self.lib.sel = Some((i as i32 + d as i32).clamp(0, n as i32 - 1) as usize);
-                            }
-                            EntKind::PlEntry { pl, idx } => {
-                                out.push(Action::Lib(LibAction::MovePlaylistEntry(pl, idx as u32, d)));
-                                self.lib.sel = Some((i as i32 + d as i32).clamp(0, n as i32 - 1) as usize);
-                            }
-                            _ => {}
-                        }
+                    self.step_rows(i, matches!(key, Key::Up), model);
+                    if let Some(i) = self.lib.sel {
+                        self.reveal(i, g);
                     }
                 }
                 return true;
             }
             if let Some(i) = next {
+                // With Shift the picks run from where the keyboard was to here; without, moving drops them.
+                if mods.shift {
+                    self.lib.multi.anchor_or(cur.unwrap_or(i));
+                    self.lib.multi.range_to(i);
+                } else {
+                    self.lib.multi.clear();
+                }
                 self.lib.sel = Some(i);
                 self.reveal(i, g);
             }
@@ -1577,7 +1654,29 @@ impl Ui {
         let Some(i) = cur else {
             return matches!(key, Key::Enter);
         };
+        // With several items picked, Enter, its variants and Delete mean all of them.
+        let many = self.lib.multi.len() > 1;
+        let on_all = |a| Action::Lib(LibAction::OnSelection(a, None));
         match key {
+            Key::Space if mods.ctrl => {
+                self.lib.multi.toggle(i);
+                true
+            }
+            Key::Enter if many => {
+                out.push(on_all(match (mods.shift, mods.ctrl) {
+                    (true, _) => SelAction::AddToQueue,
+                    (_, true) => SelAction::PlayNext,
+                    _ => SelAction::Play,
+                }));
+                true
+            }
+            // Whole playlists are only deleted from their menu.
+            Key::Other(k) if k == "Delete" && many => {
+                if self.lib.view != View::Playlists || self.lib.detail.is_some() {
+                    out.push(on_all(SelAction::Remove));
+                }
+                true
+            }
             Key::Enter => {
                 let how = if mods.shift {
                     Enqueue::Append
@@ -1727,14 +1826,18 @@ impl Ui {
                 let r = rows.ent_rect(i, &g.m);
                 x = g.m.body.x + r.x + 40.0 * self.scale;
                 y = g.m.body.y + r.y - self.lib.scroll + r.h * 0.6;
-                items = menus::ent_menu(self, i, model, ctx);
+                items = if self.lib.multi.len() > 1 && self.lib.multi.contains(i) {
+                    menus::selection_menu(self, ctx)
+                } else {
+                    menus::ent_menu(self, i, model, ctx)
+                };
                 let first = items.iter().position(|m: &MenuItem| m.enabled);
                 self.open_menu_at(items, x, y, first);
                 return;
             }
         }
         let (px, py) = self.pointer.unwrap_or((self.w as f32 * 0.5, self.h as f32 * 0.5));
-        let items = menus::global_menu(self, model, ctx);
+        let items = menus::list_menu(self, model, ctx);
         let first = items.iter().position(|m| m.enabled);
         self.open_menu_at(items, px, py, first);
     }

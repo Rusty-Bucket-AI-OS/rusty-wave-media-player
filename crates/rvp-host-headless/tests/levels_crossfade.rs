@@ -215,7 +215,7 @@ fn short_tracks_cap_the_fade_and_tiny_ones_stay_gapless() {
 }
 
 #[test]
-fn items_with_a_picture_are_never_faded() {
+fn items_with_a_picture_are_not_faded_unless_asked() {
     if skip() {
         return;
     }
@@ -228,6 +228,38 @@ fn items_with_a_picture_are_never_faded() {
     let r = play("xf_a.flac", &["xf_video.mp4"], settings(Some(3)));
     assert!(!r.crossfaded);
     assert_eq!(r.audio.len(), video.audio.len() + song.len());
+    let r = play("xf_video.mp4", &["xf_video.mp4"], settings(Some(2)));
+    assert!(!r.crossfaded, "off by default");
+    assert_eq!(r.audio.len(), video.audio.len() * 2);
+}
+
+#[test]
+fn with_crossfade_video_playlists_on_videos_fade_and_the_picture_keeps_up() {
+    if skip() {
+        return;
+    }
+    let on = AudioSettings { crossfade_video: true, ..settings(Some(2)) };
+    let video = play("xf_video.mp4", &[], AudioSettings::default());
+    let r = play("xf_video.mp4", &["xf_video.mp4"], on);
+    assert!(r.crossfaded);
+    let overlap = video.audio.len() * 2 - r.audio.len();
+    assert!(overlap > 96_000 / 4, "the sound overlaps: {overlap} samples");
+    // The second item starts once, in the middle of the fade, and its pictures go on from there without a stop.
+    assert_eq!(item_started_at(&r).len(), 1);
+    let alone = video.video_stats.max_staleness_us;
+    assert!(
+        r.video_stats.max_staleness_us <= alone + 40_000,
+        "a picture stood for {} us ({alone} us when played alone)",
+        r.video_stats.max_staleness_us
+    );
+    // The first picture after the switch (where the clock goes back) is the one due there, not the start of the film.
+    let i =
+        r.video_trace.windows(2).position(|w| w[1].clock_us < w[0].clock_us).expect("the clock switched") + 1;
+    let first = r.video_trace[i];
+    assert!(first.clock_us > 500_000 && first.clock_us - first.pts < 80_000, "{first:?}");
+    // A song into a video and back fade as well.
+    assert!(play("xf_a.flac", &["xf_video.mp4"], on).crossfaded);
+    assert!(play("xf_video.mp4", &["xf_a.flac"], on).crossfaded);
 }
 
 #[test]
