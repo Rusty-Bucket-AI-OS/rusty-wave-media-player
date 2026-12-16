@@ -7,7 +7,10 @@ described by their git tags.
 
 ## [Unreleased]
 
-## [1.0.0-rc9.2] - 2026-12-16
+## [1.0.0-rc9.3] - 2026-12-16
+
+v1.0.0-rc9.2 was tagged but never published (the macOS runner was retired); rc9.3 is the same feature set plus
+the runner fix.
 
 ### Added
 
