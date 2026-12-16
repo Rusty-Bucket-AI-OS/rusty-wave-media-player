@@ -194,14 +194,17 @@ test.describe("M8", () => {
     // These are audio files, so the app showed its Library face; the playlist menu belongs to the Player (there Q shows the queue).
     await page.keyboard.press("b");
     await waitFor(page, () => window.rvp.snapshot().lib.mode === "player");
-    // The playlist menu lists the items and marks the current one.
+    // The playlist menu lists what plays, from the current item on (items already played have left the queue), and a click plays a row.
     await page.keyboard.press("q");
     await waitFor(page, () => window.rvp.snapshot().menu_open);
     s = await snap(page);
-    expect(s.menu.map((m) => m.label)).toEqual(expect.arrayContaining(["gap_0.mkv", "gap_1.mkv", "gap_2.mkv", "Add files…"]));
-    const row = s.menu.find((m) => m.label === "gap_1.mkv");
+    const labels = s.menu.map((m) => m.label);
+    expect(labels).toEqual(expect.arrayContaining(["gap_2.mkv", "Add files…"]));
+    expect(labels).not.toContain("gap_0.mkv");
+    const row = s.menu.find((m) => m.label === "gap_2.mkv");
     await page.mouse.click(row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2);
-    await waitFor(page, () => window.rvp.snapshot().title === "gap_1.mkv");
+    await waitState(page, "playing");
+    expect((await snap(page)).title).toBe("gap_2.mkv");
     expect(errors).toEqual([]);
   });
 

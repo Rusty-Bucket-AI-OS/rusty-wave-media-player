@@ -173,6 +173,7 @@ test.describe("Audio settings", () => {
     const errors = await boot(page);
     await openPanel(page);
     await press(page, "Tab"); // length
+    await press(page, "ArrowDown"); // crossfade video playlists
     await press(page, "ArrowDown"); // echo out on skip
     await press(page, "ArrowDown"); // auto-level
     await press(page, "Space");
@@ -184,13 +185,13 @@ test.describe("Audio settings", () => {
     expect(gain).toBeCloseTo(-2.5, 1);
     // Album mode takes the album tag (-14.8 LUFS): +0.8 dB.
     await openPanel(page);
-    for (let i = 0; i < 5; i++) await press(page, "Tab"); // length, echo, auto-level, target, mode
+    for (let i = 0; i < 6; i++) await press(page, "Tab"); // length, videos, echo, auto-level, target, mode
     await press(page, "ArrowRight"); // level whole albums
     await closePanel(page);
     expect(await settled(page, () => window.rvp.snapshot().audio.gain_db)).toBeCloseTo(0.8, 1);
     // Off: no gain.
     await openPanel(page);
-    for (let i = 0; i < 3; i++) await press(page, "Tab"); // length, echo, auto-level
+    for (let i = 0; i < 4; i++) await press(page, "Tab"); // length, videos, echo, auto-level
     await press(page, "Space");
     await closePanel(page);
     await waitFor(page, () => window.rvp.snapshot().audio.gain_db === null);
@@ -207,8 +208,7 @@ test.describe("Audio settings", () => {
     expect(a.library_measured).toBe(1);
     await openPanel(page);
     await press(page, "Tab");
-    await press(page, "ArrowDown");
-    await press(page, "ArrowDown");
+    for (let i = 0; i < 3; i++) await press(page, "ArrowDown"); // videos, echo, auto-level
     await press(page, "Space"); // auto-level on
     await closePanel(page);
     await waitFor(page, () => window.rvp.snapshot().audio.library_measured === 4, null, 120_000);

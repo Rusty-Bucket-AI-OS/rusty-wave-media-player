@@ -77,12 +77,16 @@ fn input_events_become_input_events() {
     assert_eq!(
         got,
         vec![
+            // Every key says which modifiers are held, for the clicks that follow.
+            InputEvent::Modifiers(Default::default()),
             InputEvent::KeyDown { key: Key::Space, mods: Default::default(), repeat: false },
+            InputEvent::Modifiers(rvp_host::Modifiers { shift: true, ..Default::default() }),
             InputEvent::KeyDown {
                 key: Key::Right,
                 mods: rvp_host::Modifiers { shift: true, ..Default::default() },
                 repeat: true
             },
+            InputEvent::Modifiers(rvp_host::Modifiers { ctrl: true, ..Default::default() }),
             InputEvent::KeyUp {
                 key: Key::Char('k'),
                 mods: rvp_host::Modifiers { ctrl: true, ..Default::default() }
@@ -94,6 +98,7 @@ fn input_events_become_input_events() {
             InputEvent::PointerMove { x: -1.0e6, y: -1.0e6 },
             InputEvent::DragOver(true),
             InputEvent::Focus(false),
+            InputEvent::Modifiers(Default::default()),
         ]
     );
 }
