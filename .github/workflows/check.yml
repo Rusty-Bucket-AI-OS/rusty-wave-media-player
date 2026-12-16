@@ -41,8 +41,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev python3 python3-pil \
             xvfb xauth playerctl dbus-x11 fonts-noto-cjk libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0 libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0
-      # Ubuntu's ffmpeg has no AV1 encoder (libsvtav1); the full fixture set needs one.
-      - uses: FedericoCarboni/setup-ffmpeg@36c6454b5a2348e7794ba2d82a21506605921e3d # v3
+      # Ubuntu's ffmpeg has no AV1 encoder, which the full fixture set needs: one pinned build that has them all.
+      - name: ffmpeg
+        run: tools/ci/ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
       # The toolchain the releases are built with; release.yml is the one place its version is written.
       - id: rust
         run: |
