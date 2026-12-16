@@ -104,12 +104,14 @@ fn the_settings_text_round_trips_and_refuses_what_is_not_offered() {
         viz_cycle: true,
         viz_random: true,
         viz_secs: 300,
+        song_art: true,
         ..AppSettings::default()
     };
     assert_eq!(AppSettings::from_text(&s.to_text()), Some(s));
     // Older files (no such lines) mean the defaults: tooltips on, cycle off, 1 min.
     let old = AppSettings::from_text("rvp-app-settings 1\nauto_check=1\n").unwrap();
     assert!(old.tooltips && !old.viz_cycle && !old.viz_random && old.viz_secs == 60 && old.auto_check);
+    assert!(!old.song_art, "songs show the visualizer unless told otherwise");
     // A hand-edited time that is not one of the steps (0, a flicker, a day) falls back to the default.
     for bad in ["0", "1", "5", "86400", "x", ""] {
         let t = AppSettings::from_text(&format!("rvp-app-settings 1\nviz_secs={bad}\n")).unwrap();
@@ -150,10 +152,15 @@ fn settings_offers_the_tooltip_switch_and_the_cycle_controls_without_any_host_se
         seen.push(r.saved().viz_secs);
     }
     assert_eq!(seen, [120, 300, 600, 15, 30, 60]);
+    // What Now playing shows for songs: the visualizer, or their art.
+    assert!(!r.saved().song_art);
+    r.press("Now Playing for songs: visualizer");
+    assert!(r.saved().song_art);
+    assert!(r.buttons().iter().any(|b| b == "Now Playing for songs: album art"));
     // A restart finds it all as it was left.
     r.restart(false);
     let s = r.app.app_settings().clone();
-    assert!(!s.tooltips && s.viz_cycle && s.viz_random && s.viz_secs == 60);
+    assert!(!s.tooltips && s.viz_cycle && s.viz_random && s.viz_secs == 60 && s.song_art);
 }
 
 #[test]

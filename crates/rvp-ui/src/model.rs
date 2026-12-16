@@ -131,6 +131,8 @@ pub struct UiModel {
     pub now_favorite: bool,
     /// The visualizer changes its effect by itself (Shift+V on the visualizer; the settings say how often and in what order).
     pub viz_cycle: bool,
+    /// Now playing shows a song's album art instead of the visualizer (a setting).
+    pub song_art: bool,
     /// The version of the app, `0.0.5` (the About page).
     pub version: String,
     /// The commit the app was built from, a short hash (the About page).

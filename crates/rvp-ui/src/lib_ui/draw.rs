@@ -182,6 +182,31 @@ impl Ui {
         }
     }
 
+    /// The cover of the song that plays, in its own shape inside `c`: the picture in the file, else the library's thumbnail `art`. False
+    /// (and nothing drawn) if it has neither.
+    pub(crate) fn draw_song_cover(
+        &mut self,
+        fb: &mut FrameBuffer,
+        ctx: &LibCtx<'_>,
+        c: RectF,
+        art: u64,
+    ) -> bool {
+        let s = self.scale;
+        if let Some(img) = ctx.now_art.filter(|i| i.w > 0 && i.h > 0) {
+            let k = (c.w / img.w as f32).min(c.h / img.h as f32);
+            let (w, h) = (img.w as f32 * k, img.h as f32 * k);
+            let dst = RectF::new(c.cx() - w * 0.5, c.cy() - h * 0.5, w, h);
+            fb.blit_scaled_rounded(dst, 18.0 * s, &img.rgba, img.w, img.h);
+            fb.stroke_rrect(dst, 18.0 * s, 1.0 * s, fade(t::white(), 0.12), 1.0);
+            return true;
+        }
+        let has = self.thumb_rgba(ctx, art).is_some();
+        if has {
+            self.draw_cover(fb, ctx, c, 18.0 * s, art, 0, 1.0);
+        }
+        has
+    }
+
     /// A video's poster frame in a 16:9 box (a placeholder with a film icon until it is made).
     fn draw_poster(
         &mut self,
@@ -275,17 +300,14 @@ impl Ui {
 
     // ---- the layers ---------------------------------------------------------------------------------------------------
 
-    /// The layer under the chrome: the night sky, or the visualizer's picture.
+    /// The layer under the chrome: the night sky, or the visualizer's picture (also for a song on the Player face).
     pub fn draw_base_lib(&mut self, fb: &mut FrameBuffer, model: &UiModel, ctx: &LibCtx<'_>) {
-        let _ = model;
-        let wants_viz =
-            matches!(self.lib.view, View::Visualizer | View::NowPlaying) && self.lib.detail.is_none();
         match ctx.viz {
-            Some(v) if wants_viz && self.lib.viz_on => {
+            Some(v) if self.viz_shown(model) => {
                 let (px, w, h) = v.picture();
                 if w > 0 && px.len() >= w * h * 4 {
                     let full = RectF::new(0.0, 0.0, fb.width as f32, fb.height as f32);
-                    if self.lib.view == View::NowPlaying {
+                    if self.lib_chrome() && self.lib.view == View::NowPlaying {
                         // Behind the cover and the text the picture is dimmed: done on the small picture, not the big screen.
                         self.lib.dim.clear();
                         for p in px.chunks_exact(4) {
@@ -2159,7 +2181,7 @@ impl Ui {
         // The cover, or the picture of a video.
         let c = rects.cover;
         // A big soft shadow costs a lot to blend; with the visualizer moving behind (it dims the picture anyway) a rim will do.
-        if ctx.viz.is_some() && self.lib.viz_on {
+        if ctx.viz.is_some() && self.viz_shown(model) {
             fb.stroke_rrect(c.inflate(1.0 * s), 20.0 * s, 1.5 * s, fade(t::violet_400(), 0.35), 1.0);
         } else {
             fb.shadow_rrect(c, 20.0 * s, 18.0 * s, 44.0 * s, Rgba::new(5, 2, 15, 190), 1.0);

@@ -1478,6 +1478,7 @@ impl App {
         m.now_art = m.now_track.and_then(|t| self.lib.lib.track(t)).map_or(0, |t| t.art);
         m.now_favorite = m.now_track.is_some_and(|t| self.lib.lib.is_favorite(t));
         m.viz_cycle = self.svc.settings.viz_cycle;
+        m.song_art = self.svc.settings.song_art;
         self.ui.set_tooltips(self.svc.settings.tooltips);
         self.ui.set_rail_collapsed(self.svc.settings.rail_collapsed);
         m.repeat = match self.playlist.repeat() {
@@ -1608,7 +1609,7 @@ impl App {
             lib_mode,
             self.ui.lib_state().view(),
             self.ui.lib_state().detail().is_some(),
-            self.ui.lib_state().viz_on(),
+            self.ui.viz_shown(&self.model),
         );
         if has_media != self.last_has_media
             || lib_mode != self.last_lib_mode
@@ -1623,7 +1624,8 @@ impl App {
         let video = host.video();
         let video_changed = video.count != self.drawn_video;
         if video_changed || self.base_dirty {
-            if lib_mode {
+            // On the Player face a song has the visualizer for a picture.
+            if lib_mode || self.ui.viz_shown(&self.model) {
                 let ctx = Self::lib_ctx(&self.lib, None);
                 self.ui.draw_base_lib(&mut self.base, &self.model, &ctx);
             } else {
@@ -1672,7 +1674,8 @@ impl App {
                 let ctx = Self::lib_ctx(&self.lib, frame);
                 self.ui.draw_overlay_lib(&mut self.fb, &self.model, &ctx);
             } else {
-                self.ui.draw_overlay(&mut self.fb, &self.model);
+                let ctx = Self::lib_ctx(&self.lib, None);
+                self.ui.draw_overlay(&mut self.fb, &self.model, Some(&ctx));
             }
         }
         let tb2 = host.clock().now_us();

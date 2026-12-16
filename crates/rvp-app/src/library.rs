@@ -496,10 +496,7 @@ impl App {
     // ---- the visualizer ---------------------------------------------------------------------------------------------------------
 
     fn viz_wanted(&self) -> bool {
-        self.ui.mode() == Mode::Library
-            && self.ui.lib_state().viz_on()
-            && matches!(self.ui.lib_state().view(), View::NowPlaying | View::Visualizer)
-            && self.ui.lib_state().detail().is_none()
+        self.ui.viz_shown(&self.model)
     }
 
     fn lib_viz_tick(&mut self, now: Timestamp) {

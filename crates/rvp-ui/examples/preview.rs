@@ -99,7 +99,7 @@ fn main() {
         ui.update(t, model);
         ui.draw_base(&mut base, model, if with_video { Some((&pic, pw, ph)) } else { None });
         fb.copy_from(&base);
-        ui.draw_overlay(&mut fb, model);
+        ui.draw_overlay(&mut fb, model, None);
         std::fs::write(format!("{dir}/{name}.png"), png(&fb)).unwrap();
     };
     shot("idle", &mut ui, &model, false, t);
