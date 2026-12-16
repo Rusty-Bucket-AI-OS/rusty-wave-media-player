@@ -42,6 +42,17 @@ impl Client {
     }
 }
 
+/// The cargo target folder, where the runs here take place.
+fn target() -> PathBuf {
+    PathBuf::from(EXE).parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+/// The private runtime folder of `dir`, relative to [`target`]: a socket path has room for 107 bytes, which the whole path of a checkout
+/// can use up (it does on GitHub's runners).
+fn run_dir(dir: &Path) -> PathBuf {
+    PathBuf::from(dir.file_name().unwrap()).join("run")
+}
+
 /// A private runtime and data folder for one test; `None` (or a failure where desktop tests are required) without `xvfb-run`.
 fn folder(name: &str) -> Option<PathBuf> {
     let found = Command::new("xvfb-run").arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -50,9 +61,7 @@ fn folder(name: &str) -> Option<PathBuf> {
         eprintln!("skipped: xvfb-run is not installed");
         return None;
     }
-    // Short: a socket path has room for 107 bytes.
-    let target = PathBuf::from(EXE).parent().unwrap().parent().unwrap().to_path_buf();
-    let dir = target.join(format!("mcp-{name}-{}", std::process::id()));
+    let dir = target().join(format!("mcp-{name}-{}", std::process::id()));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("run")).unwrap();
     std::fs::create_dir_all(dir.join("config")).unwrap();
     Some(dir)
@@ -67,7 +76,8 @@ fn on_a_display(dir: &Path, args: &[&str]) -> Command {
         .arg(dir.join("data"))
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("XDG_SESSION_TYPE")
-        .env("XDG_RUNTIME_DIR", dir.join("run"))
+        .current_dir(target())
+        .env("XDG_RUNTIME_DIR", run_dir(dir))
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("RVP_NO_OFFERS", "1")
         .process_group(0)
@@ -93,7 +103,7 @@ fn connecting_opens_no_window_and_the_first_tool_call_starts_the_app() {
     // This does, and gets its answer from it; the session goes on there.
     assert_eq!(c.tool("set_volume", json!({"level": 0.3}))["structuredContent"]["volume"], 0.3);
     assert_eq!(c.tool("get_now_playing", json!({}))["structuredContent"]["volume"], 0.3);
-    std::os::unix::net::UnixStream::connect(&socket).expect("the app listens");
+    assert!(socket.exists(), "the app listens");
     drop(c);
     drop(bridge);
     let _ = std::fs::remove_dir_all(&dir);
@@ -103,9 +113,8 @@ fn connecting_opens_no_window_and_the_first_tool_call_starts_the_app() {
 fn an_mcp_client_drives_the_running_app() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(dir) = folder("e2e") else { return };
-    let run = dir.join("run");
     let app = Reaper(on_a_display(&dir, &[]).spawn().unwrap());
-    let socket = run.join("rusty-wave/control.sock");
+    let socket = dir.join("run/rusty-wave/control.sock");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
         assert!(Instant::now() < deadline, "the app never opened its socket");
@@ -113,7 +122,8 @@ fn an_mcp_client_drives_the_running_app() {
     }
     let mut bridge = Command::new(EXE)
         .arg("--mcp")
-        .env("XDG_RUNTIME_DIR", &run)
+        .current_dir(target())
+        .env("XDG_RUNTIME_DIR", run_dir(&dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
