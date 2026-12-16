@@ -352,3 +352,24 @@ fn a_call_in_the_middle_of_a_scan_is_answered() {
     r.run(20);
     assert_eq!(r.ok("get_now_playing", json!({}))["state"], "playing");
 }
+
+#[test]
+fn the_window_shows_that_an_agent_is_connected() {
+    let mut host = UiHost::new();
+    let mut app = App::new(Rc::new(DefaultCodecs::default()), UiConfig { reduce_motion: true });
+    // What is drawn in the top right corner, above the header's controls.
+    let mut corner = |app: &mut App| {
+        app.tick(&mut host);
+        let f = app.framebuffer();
+        let (w, top) = (f.width as usize, 24);
+        (0..top).flat_map(|y| f.pixels[(y * w + w - 160) * 4..(y * w + w) * 4].to_vec()).collect::<Vec<u8>>()
+    };
+    corner(&mut app);
+    let before = corner(&mut app);
+    app.set_agents(false);
+    assert!(corner(&mut app) == before, "listening alone shows nothing");
+    app.set_agents(true);
+    assert!(corner(&mut app) != before, "connected: the sign is there");
+    app.set_agents(false);
+    assert!(corner(&mut app) == before, "gone with the agent");
+}

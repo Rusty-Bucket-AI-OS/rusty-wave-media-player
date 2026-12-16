@@ -1,11 +1,13 @@
 //! The MCP server on the desktop (`mcp` feature): the running app listens on a user-only Unix socket and serves `rvp-mcp` there;
-//! `rusty-wave --mcp` is a stdio bridge to that socket, which is what an MCP client starts. Design: `docs/planning/mcp-server.md`.
+//! `rusty-wave --mcp` is a stdio bridge to that socket (`mcp_bridge`), which is what an MCP client starts. Design: `docs/planning/mcp-server.md`.
 //!
 //! The app lives on the window's thread. A connection's thread sends it one request at a time and waits for the answer
 //! ([`AppPlayer`]); the window carries the waiting ones out between two ticks ([`AppEnd::serve`]).
 
-use std::io::{BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -17,20 +19,42 @@ type Answer = Result<Reply, ControlError>;
 /// How long a connection waits for the app, which answers within a frame unless it is stuck.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
-/// The app's end: the requests waiting for it.
-pub struct AppEnd(Receiver<(Request, Sender<Answer>)>);
+/// The app's end: the requests waiting for it, and how many agents are connected.
+pub struct AppEnd(Receiver<(Request, Sender<Answer>)>, Arc<AtomicUsize>);
 
 /// The agents' end, one per connection.
 #[derive(Clone)]
-pub struct AppPlayer(Sender<(Request, Sender<Answer>)>);
+pub struct AppPlayer(Sender<(Request, Sender<Answer>)>, Arc<AtomicUsize>);
+
+/// One connected agent, counted for as long as this lives.
+struct Connected(Arc<AtomicUsize>);
+
+impl Connected {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// A linked pair.
 pub fn link() -> (AppEnd, AppPlayer) {
     let (tx, rx) = channel();
-    (AppEnd(rx), AppPlayer(tx))
+    let count = Arc::new(AtomicUsize::new(0));
+    (AppEnd(rx, count.clone()), AppPlayer(tx, count))
 }
 
 impl AppEnd {
+    /// An agent is connected right now.
+    pub fn connected(&self) -> bool {
+        self.1.load(Ordering::Relaxed) > 0
+    }
+
     /// Carry out every request that is waiting.
     pub fn serve(&self, mut run: impl FnMut(Request) -> Answer) {
         while let Ok((request, answer)) = self.0.try_recv() {
@@ -87,8 +111,14 @@ pub fn listen(path: &std::path::Path, player: AppPlayer) -> std::io::Result<()> 
             let player = player.clone();
             let _ = std::thread::Builder::new().name("mcp-conn".into()).spawn(move || {
                 let Ok(reader) = stream.try_clone() else { return };
+                let mut reader = BufReader::new(reader);
+                // Another Rusty Wave asking whether this socket is alive says nothing and leaves: not an agent.
+                if !reader.fill_buf().is_ok_and(|b| !b.is_empty()) {
+                    return;
+                }
+                let _connected = Connected::new(&player.1);
                 let mut server = rvp_mcp::Server::new(player, env!("CARGO_PKG_VERSION"));
-                if let Err(e) = rvp_mcp::serve_stdio(&mut server, BufReader::new(reader), &stream) {
+                if let Err(e) = rvp_mcp::serve_stdio(&mut server, reader, &stream) {
                     eprintln!("rusty-wave: MCP connection ended: {e}");
                 }
             });
@@ -97,57 +127,11 @@ pub fn listen(path: &std::path::Path, player: AppPlayer) -> std::io::Result<()> 
     Ok(())
 }
 
-/// Pass on what arrives as soon as it arrives, until the end of input. Not `std::io::copy`: that moves bulk data (through `splice` between
-/// pipes and sockets on Linux) and was seen to hold back the end of a message until the connection closed.
-#[cfg(unix)]
-fn relay(from: &mut impl std::io::Read, to: &mut impl Write) -> std::io::Result<()> {
-    let mut buf = [0u8; 16 * 1024];
-    loop {
-        match from.read(&mut buf) {
-            Ok(0) => return Ok(()),
-            Ok(n) => {
-                to.write_all(&buf[..n])?;
-                to.flush()?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-/// `rusty-wave --mcp`: copy stdin to the running app's control socket and its replies to stdout. Returns the exit code.
-#[cfg(unix)]
-pub fn bridge(path: &std::path::Path) -> i32 {
-    let stream = match std::os::unix::net::UnixStream::connect(path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!(
-                "rusty-wave: no running Rusty Wave to attach to at {} ({e}); start the app first",
-                path.display()
-            );
-            return 1;
-        }
-    };
-    let Ok(mut to_app) = stream.try_clone() else { return 1 };
-    std::thread::spawn(move || {
-        let _ = relay(&mut std::io::stdin().lock(), &mut to_app);
-        let _ = to_app.shutdown(std::net::Shutdown::Write);
-    });
-    let mut from_app = stream;
-    match relay(&mut from_app, &mut std::io::stdout().lock()) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("rusty-wave: MCP bridge: {e}");
-            1
-        }
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use rvp_mcp::control::Transport;
-    use std::io::BufRead;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -168,6 +152,7 @@ mod tests {
         assert_eq!((mode(&path), mode(path.parent().unwrap())), (0o600, 0o700));
         // A second listener on a live socket refuses instead of stealing it.
         assert!(listen(&path, player).is_err());
+        assert!(!app.connected(), "asking whether the socket is alive is not an agent");
         let client = std::thread::spawn({
             let path = path.clone();
             move || {
@@ -186,6 +171,7 @@ mod tests {
         // The window's part, waiting for the one request instead of polling.
         let (request, answer) = app.0.recv_timeout(Duration::from_secs(20)).unwrap();
         assert_eq!(request, Request::Transport(Transport::Pause));
+        assert!(app.connected());
         answer.send(Err(ControlError::Unavailable("nothing is loaded".into()))).unwrap();
         let lines = client.join().unwrap();
         assert!(lines[0].contains("rusty-wave"), "{}", lines[0]);
@@ -194,6 +180,12 @@ mod tests {
             "{}",
             lines[1]
         );
+        // The agent has hung up; its thread notices on its own time.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while app.connected() {
+            assert!(std::time::Instant::now() < deadline, "a connection that ended still counts");
+            std::thread::yield_now();
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }

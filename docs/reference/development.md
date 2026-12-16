@@ -53,7 +53,8 @@ Tests run headless (Playwright headless; the desktop tests under `xvfb-run`). `c
 `CARGO_TARGET_DIR` and worktrees: a test binary has the path of its checkout compiled in (`CARGO_MANIFEST_DIR`), and cargo reuses binaries
 between checkouts that share a target directory. After a worktree is deleted, the main checkout can so run its stale binaries, and many
 tests fail at once with "No such file or directory" or "fixture generation failed". Give a worktree its own target directory (with
-`RVP_FIXTURES` pointing at the fixtures there are), and judge a release by a run in a fresh one.
+`RVP_FIXTURES` pointing at the fixtures there are), and judge a release by a run in a fresh one. Create an empty `target/` in it as well:
+[`.cargo/config.toml`](../../.cargo/config.toml) puts temporary files there, and `xvfb-run` fails without the folder.
 
 The `Check` workflow (started by hand) runs the lints and tests with the toolchain the releases use, `RVP_TOOLCHAIN` in
 [`release.yml`](../../.github/workflows/release.yml). To lint as it does: `cargo +<that version> clippy --workspace --all-targets -- -D warnings`.

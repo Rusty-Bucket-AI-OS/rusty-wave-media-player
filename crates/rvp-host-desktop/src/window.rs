@@ -461,6 +461,7 @@ impl Handler {
         // After the tick: the first one has read the settings and the library.
         #[cfg(all(feature = "mcp", unix))]
         if let Some(m) = &self.mcp {
+            self.app.set_agents(m.connected());
             m.serve(|request| self.app.control(&mut self.host, request));
         }
         if self.host.services.as_ref().is_some_and(|s| s.restart_flag().get()) {

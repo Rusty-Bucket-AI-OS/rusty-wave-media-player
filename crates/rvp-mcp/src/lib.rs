@@ -100,6 +100,11 @@ impl<P: Player> Server<P> {
         &self.player
     }
 
+    /// The player, to change what it answers.
+    pub fn player_mut(&mut self) -> &mut P {
+        &mut self.player
+    }
+
     /// Handle one JSON-RPC message (one line); returns the reply, or `None` for notifications and responses.
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
         self.handle_line_at(line, std::time::Instant::now())
@@ -232,6 +237,11 @@ impl<P: Player> Server<P> {
     fn server_info(&self) -> Value {
         json!({"name": SERVER_NAME, "version": self.version})
     }
+}
+
+/// The method a message asks for (`None` for anything else): what a bridge needs to know to decide where the message goes.
+pub fn method_of(line: &str) -> Option<String> {
+    serde_json::from_str::<Value>(line).ok()?.get("method")?.as_str().map(str::to_string)
 }
 
 fn supported() -> Vec<&'static str> {

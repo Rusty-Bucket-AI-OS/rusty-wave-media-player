@@ -425,6 +425,7 @@ impl App {
             links: self.links,
             tags: self.can_edit_tags,
             quit: self.can_quit,
+            agents: self.agents,
         }
     }
 

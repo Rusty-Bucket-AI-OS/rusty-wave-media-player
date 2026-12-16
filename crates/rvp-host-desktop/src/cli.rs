@@ -42,6 +42,14 @@ KEYS:  Space play/pause, F or F11 full screen, B library/player, O open, arrows 
        [ ] speed, S A subtitle/audio track, N P next/previous, Q queue, Ctrl+F search. Right-click for the menu.
 ";
 
+/// What `--help` adds in a build with the MCP server.
+#[cfg(all(feature = "mcp", unix))]
+pub const MCP_HELP: &str = "
+FOR AI AGENTS:
+    rusty-wave --mcp [OPTIONS]  be an MCP server on standard input and output, for an MCP client to start: it controls the running
+                               Rusty Wave, or starts one (with OPTIONS) at the first tool call. The window says when an agent is connected.
+";
+
 /// Parsed command line.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Options {
