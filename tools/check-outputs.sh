@@ -32,7 +32,8 @@ done
 until_true() { for _ in $(seq 100); do if "$@"; then return 0; fi; sleep 0.1; done; echo "FAILED: $*"; pactl list short sinks; pactl list short sink-inputs; tail -5 "$dir/app.log"; exit 1; }
 until_true pactl info >/dev/null 2>&1
 plug() { pactl load-module module-null-sink sink_name="$1" sink_properties="device.description=$1"; }
-plug speakers >/dev/null
+# The server answers before it can make sinks ("Not supported" until then).
+until_true plug speakers >/dev/null 2>&1
 pactl set-default-sink speakers
 headset=$(plug headset)
 ! pactl list short sinks | grep -v 'null-sink\|speakers\|headset\|auto_null' || { echo "FAILED: a sink that is not ours"; exit 1; }
