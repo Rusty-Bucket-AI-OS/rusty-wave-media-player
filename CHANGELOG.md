@@ -7,6 +7,11 @@ described by their git tags.
 
 ## [Unreleased]
 
+## [1.0.0-rc9.5] - 2026-12-16
+
+The macOS beta is built only when GitHub has a Mac free for it. If this release has no dmg, 1.0.0-rc9.1 stays the newest
+one for macOS.
+
 ### Added
 
 - On Rusty Bucket, Settings, "Audio output" chooses the device Rusty Wave plays on, apart from the system's own choice.
