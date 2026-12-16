@@ -43,9 +43,15 @@ jobs:
             xvfb xauth playerctl dbus-x11 fonts-noto-cjk libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0 libxkbcommon-x11-0 libx11-6 libxcursor1 libxi6 libxrandr2 libwayland-client0
       # Ubuntu's ffmpeg has no AV1 encoder (libsvtav1); the full fixture set needs one.
       - uses: FedericoCarboni/setup-ffmpeg@36c6454b5a2348e7794ba2d82a21506605921e3d # v3
+      # The toolchain the releases are built with; release.yml is the one place its version is written.
+      - id: rust
+        run: |
+          v=$(sed -n "s/^  RVP_TOOLCHAIN: '\(.*\)'$/\1/p" .github/workflows/release.yml)
+          [[ -n "$v" ]] || { echo "::error::no RVP_TOOLCHAIN in release.yml"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
         with:
-          toolchain: nightly
+          toolchain: ${{ steps.rust.outputs.version }}
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown, x86_64-unknown-none
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

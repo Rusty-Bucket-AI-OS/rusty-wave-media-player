@@ -555,9 +555,8 @@ impl FrameBuffer {
             let cov = (0.5 - sd_rrect(x as f32 + 0.5, y as f32 + 0.5, &dst, r)).clamp(0.0, 1.0);
             if cov < 1.0 {
                 let i = (y as usize * self.width as usize + x as usize) * 4;
-                for c in 0..3 {
-                    self.pixels[i + c] =
-                        (bg[c] as f32 + (self.pixels[i + c] as f32 - bg[c] as f32) * cov + 0.5) as u8;
+                for (px, b) in self.pixels[i..i + 3].iter_mut().zip(bg) {
+                    *px = (b as f32 + (*px as f32 - b as f32) * cov + 0.5) as u8;
                 }
             }
         }
@@ -594,9 +593,8 @@ impl FrameBuffer {
                     continue;
                 }
                 let i = (y as usize * self.width as usize + x as usize) * 4;
-                for c in 0..3 {
-                    let d = self.pixels[i + c] as f32;
-                    self.pixels[i + c] = (p[c] + d * (1.0 - a) + 0.5).min(255.0) as u8;
+                for (px, c) in self.pixels[i..i + 3].iter_mut().zip(p) {
+                    *px = (c + *px as f32 * (1.0 - a) + 0.5).min(255.0) as u8;
                 }
                 self.pixels[i + 3] = 255;
             }

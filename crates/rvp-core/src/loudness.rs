@@ -390,7 +390,7 @@ impl LoudnessMeter {
             sum += s;
             frames += f;
         }
-        (frames > 0).then(|| sum / frames as f64)
+        (frames > 0).then_some(sum / frames as f64)
     }
 
     /// Loudness of the last 400 ms (about, it advances every 100 ms), LUFS; `None` before 400 ms have been measured.
