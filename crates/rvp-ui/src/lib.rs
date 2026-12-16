@@ -16,6 +16,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod actions;
+mod agent_sign;
 pub mod audio_panel;
 pub mod dialog;
 mod draw;

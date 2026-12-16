@@ -16,6 +16,8 @@ pub mod input;
 pub mod links;
 #[cfg(all(feature = "mcp", unix))]
 pub mod mcp;
+#[cfg(all(feature = "mcp", unix))]
+mod mcp_bridge;
 pub mod media;
 pub mod net;
 #[cfg(target_os = "linux")]
@@ -41,7 +43,7 @@ pub fn main_with_args(args: Vec<String>) -> i32 {
             eprintln!("rusty-wave: --mcp needs XDG_RUNTIME_DIR");
             return 1;
         };
-        return mcp::bridge(&path);
+        return mcp_bridge::run(&path, &args[1..]);
     }
     let opts = match cli::parse(args) {
         Ok(o) => o,
@@ -52,6 +54,8 @@ pub fn main_with_args(args: Vec<String>) -> i32 {
     };
     if opts.help {
         print!("{}", cli::HELP);
+        #[cfg(all(feature = "mcp", unix))]
+        print!("{}", cli::MCP_HELP);
         return 0;
     }
     if opts.version {

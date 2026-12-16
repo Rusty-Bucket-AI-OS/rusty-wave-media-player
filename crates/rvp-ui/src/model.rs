@@ -80,6 +80,8 @@ pub struct AppModel {
     pub tags: bool,
     /// The host has a window of its own to close: Ctrl+Q and a "Quit" menu entry are offered (not in a browser tab).
     pub quit: bool,
+    /// The host lets AI agents control the app (its MCP server is listening): `Some(true)` while one is connected, which the window shows.
+    pub agents: Option<bool>,
 }
 
 /// Everything the UI needs to draw and to build its menus.

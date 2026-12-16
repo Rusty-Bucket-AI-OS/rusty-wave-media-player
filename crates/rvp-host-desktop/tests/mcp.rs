@@ -6,9 +6,15 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+const EXE: &str = env!("CARGO_BIN_EXE_rusty-wave");
+
+/// One test at a time: two `xvfb-run -a` started together can pick the same display, and the first to end takes it from the other.
+static ONE: Mutex<()> = Mutex::new(());
 
 /// Ends the app and the display it was started with, whatever the test does.
 struct Reaper(Child);
@@ -36,61 +42,76 @@ impl Client {
     }
 }
 
-#[test]
-fn an_mcp_client_drives_the_running_app() {
+/// A private runtime and data folder for one test; `None` (or a failure where desktop tests are required) without `xvfb-run`.
+fn folder(name: &str) -> Option<PathBuf> {
     let found = Command::new("xvfb-run").arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).status();
     if found.is_err() {
         assert!(std::env::var_os("RVP_REQUIRE_DESKTOP_TESTS").is_none(), "needs xvfb-run");
         eprintln!("skipped: xvfb-run is not installed");
-        return;
+        return None;
     }
     // Short: a socket path has room for 107 bytes.
-    let target =
-        PathBuf::from(env!("CARGO_BIN_EXE_rusty-wave")).parent().unwrap().parent().unwrap().to_path_buf();
-    let dir = target.join(format!("mcp-e2e-{}", std::process::id()));
-    let (run, config) = (dir.join("run"), dir.join("config"));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&run).unwrap();
-    std::fs::create_dir_all(&config).unwrap();
-    let exe = env!("CARGO_BIN_EXE_rusty-wave");
+    let target = PathBuf::from(EXE).parent().unwrap().parent().unwrap().to_path_buf();
+    let dir = target.join(format!("mcp-{name}-{}", std::process::id()));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("run")).unwrap();
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    Some(dir)
+}
 
-    // Nothing to attach to: the bridge says so and ends.
-    let alone =
-        Command::new(exe).arg("--mcp").env("XDG_RUNTIME_DIR", &run).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(alone.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&alone.stderr).contains("no running Rusty Wave"));
+/// `rusty-wave` with `args` and the options every run here needs, on its own virtual display and in its own process group.
+fn on_a_display(dir: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new("xvfb-run");
+    c.args(["-a", "-s", "-screen 0 1280x720x24", EXE])
+        .args(args)
+        .args(["--no-audio", "--no-media-keys", "--exit-after", "60", "--data-dir"])
+        .arg(dir.join("data"))
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("XDG_SESSION_TYPE")
+        .env("XDG_RUNTIME_DIR", dir.join("run"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("RVP_NO_OFFERS", "1")
+        .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
 
-    let app = Reaper(
-        Command::new("xvfb-run")
-            .args([
-                "-a",
-                "-s",
-                "-screen 0 1280x720x24",
-                exe,
-                "--no-audio",
-                "--no-media-keys",
-                "--exit-after",
-                "60",
-            ])
-            .arg("--data-dir")
-            .arg(dir.join("data"))
-            .env_remove("WAYLAND_DISPLAY")
-            .env_remove("XDG_SESSION_TYPE")
-            .env("XDG_RUNTIME_DIR", &run)
-            .env("XDG_CONFIG_HOME", &config)
-            .env("RVP_NO_OFFERS", "1")
-            .process_group(0)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
+#[test]
+fn connecting_opens_no_window_and_the_first_tool_call_starts_the_app() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(dir) = folder("lazy") else { return };
+    let socket = dir.join("run/rusty-wave/control.sock");
+    // The bridge's options after `--mcp` are the app's.
+    let mut bridge =
+        Reaper(on_a_display(&dir, &["--mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let mut c = Client(bridge.0.stdin.take().unwrap(), BufReader::new(bridge.0.stdout.take().unwrap()));
+    let hello = c.ask("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": {}}));
+    assert_eq!(hello["serverInfo"]["name"], "rusty-wave");
+    assert_eq!(c.ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 19);
+    assert_eq!(c.tool("set_volume", json!({"level": 7}))["isError"], true);
+    assert!(!socket.exists(), "nothing so far needed the app");
+    // This does, and gets its answer from it; the session goes on there.
+    assert_eq!(c.tool("set_volume", json!({"level": 0.3}))["structuredContent"]["volume"], 0.3);
+    assert_eq!(c.tool("get_now_playing", json!({}))["structuredContent"]["volume"], 0.3);
+    std::os::unix::net::UnixStream::connect(&socket).expect("the app listens");
+    drop(c);
+    drop(bridge);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_mcp_client_drives_the_running_app() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(dir) = folder("e2e") else { return };
+    let run = dir.join("run");
+    let app = Reaper(on_a_display(&dir, &[]).spawn().unwrap());
     let socket = run.join("rusty-wave/control.sock");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
         assert!(Instant::now() < deadline, "the app never opened its socket");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut bridge = Command::new(exe)
+    let mut bridge = Command::new(EXE)
         .arg("--mcp")
         .env("XDG_RUNTIME_DIR", &run)
         .stdin(Stdio::piped())

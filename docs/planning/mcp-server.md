@@ -46,9 +46,13 @@ Also checked on the [tools page](https://modelcontextprotocol.io/specification/2
 ## 3. Transports
 
 1. **stdio** (built): `rusty-wave --mcp` is a thin bridge: it attaches to the running app over the local control socket (below) and passes
-   newline-delimited JSON-RPC both ways, so the agent drives the window the user sees. Logs go to stderr only. With no running app it
-   says so and exits 1. Open: whether it should start the app instead, and when (many clients start their servers with every session,
-   so a window would pop up unasked).
+   newline-delimited JSON-RPC both ways, so the agent drives the window the user sees. Logs go to stderr only. With no
+   running app it answers the handshake, the lists and bad requests itself, and starts the app at the first valid `tools/call` (the
+   user's decision, 2026-12-16: many clients start their servers with every session, so connecting must not open a window). It then
+   repeats the handshake to the app, drops that answer and passes everything on. A `resources/read` uses a running app but does not
+   start one. The app gets the options after `--mcp`, runs in its own process group and outlives the bridge; from an AppImage the bridge
+   starts the AppImage file itself. If the app does not start, the call is a tool error with the reason and the next call tries again.
+   When the app closes, the bridge ends. Two agents whose first calls come at the same moment can each start an app.
 2. **Local control socket** (built, Unix): the running app listens on `$XDG_RUNTIME_DIR/rusty-wave/control.sock` (directory 0700, socket
    0600). Each connection has its own thread and MCP session; it hands one request at a time to the app's thread, which carries it out
    between two ticks. Left: a named pipe on Windows, `\\.\pipe\rusty-wave-<user SID>`, with a DACL for the current user only.
@@ -180,8 +184,9 @@ Notifications and responses from the client get no reply.
   folders, changes updates, or runs programs.
 - **Untrusted input.** Tag strings in results are data; agents must not treat them as instructions (stated in
   `instructions`). Bounded search limits.
-- **Visible.** The app shows a small "Agent connected" indicator while a client is attached *(UI change: ask the
-  user first)*.
+- **Visible.** The window shows a small "Agent connected" sign at the top right (under the header in a narrow window) while a client is attached (the user's decision,
+  2026-12-16). It fades with the controls over a video or the visualizer and is always there otherwise. A bridge attaches to a running
+  app at once, so the sign means "can control", not "is doing something". The help page explains it.
 
 ## 8. Status and what is left
 
@@ -196,12 +201,12 @@ Done:
 
 Tests: the protocol against a canned player (`crates/rvp-mcp/tests/protocol.rs`); every tool on the real app, each answer held to its
 output schema (`crates/rvp-host-headless/tests/mcp_app.rs`); the real app, bridge and socket on a virtual display
-(`crates/rvp-host-desktop/tests/mcp.rs`, run with `--features mcp`).
+(`crates/rvp-host-desktop/tests/mcp.rs`, run with `--features mcp`), attached to a running app and starting one.
 
 Left:
 
-1. Decisions: the feature in release builds, a sign in the window that an agent is connected (section 7), and what `--mcp` does when no app
-   is running (section 3). Then user docs: how to add Rusty Wave to an MCP client.
+1. The feature in release builds: the user decides for a release after rc9.5. Then user docs: how to add Rusty Wave to an MCP client.
+   The Flatpak needs work first *(verify)*: a sandbox has its own runtime folder, and an app started by the bridge may end with it.
 2. The Rusty Bucket adapter, against what Rusty Bucket publishes after its Phase 10.
 3. The Windows named pipe; resource subscriptions; optional streamable HTTP.
 4. Verify the resources shapes against `schema.ts` (section 2).
