@@ -265,6 +265,24 @@ impl Ui {
         let lib = ctx.lib;
         match hit {
             LibHit::None | LibHit::Menu(..) | LibHit::Scrim => None,
+            LibHit::SelBar(i) => self.lib.sel_btns.get(i).and_then(|(a, _)| match a {
+                crate::lib_ui::SelAction::Play => tip("Play the selected items now, in list order.", ""),
+                crate::lib_ui::SelAction::PlayNext => {
+                    tip("Play the selected items after the one playing.", "")
+                }
+                crate::lib_ui::SelAction::AddToQueue => {
+                    tip("Add the selected items to the end of the queue.", "")
+                }
+                crate::lib_ui::SelAction::AddToPlaylist => {
+                    tip("Add the selected items to a playlist, or start a new one.", "")
+                }
+                crate::lib_ui::SelAction::Remove => {
+                    tip("Take the selected items out of this list (your files stay).", "")
+                }
+                crate::lib_ui::SelAction::Clear
+                | crate::lib_ui::SelAction::All
+                | crate::lib_ui::SelAction::Start => tip("Select none: unpick everything.", "Esc"),
+            }),
             LibHit::DrawerBtn => tip("Open the menu: the views, folders and settings.", ""),
             LibHit::Rail(v) => view_text(v),
             LibHit::RailToggle => tip(
@@ -455,6 +473,7 @@ impl Ui {
         let ent = |ui: &Ui, i: usize| ui.lib.visible.iter().find(|(e, _)| *e == i).map(|(_, r)| *r);
         match hit {
             LibHit::None | LibHit::Menu(..) | LibHit::Scrim => None,
+            LibHit::SelBar(i) => self.lib.sel_btns.get(i).map(|(_, r)| *r),
             LibHit::DrawerBtn => g.menu_btn,
             LibHit::Rail(v) => g.nav.iter().find(|(x, _)| *x == v).map(|x| x.1),
             LibHit::RailToggle => g.rail_toggle,
@@ -749,6 +768,10 @@ impl Ui {
             A::CrossfadeLength => {
                 ("How long the fade lasts, 2 to 10 seconds. Left and Right change it.", "Left / Right")
             }
+            A::CrossfadeVideo => (
+                "Fade videos in a playlist or the queue into each other too: the sound blends and the picture changes halfway. Off: every video plays to its end.",
+                "Space",
+            ),
             A::EchoSkip => (
                 "When you skip a song, its last moments echo out and fade while the next song comes in. Songs only, never a natural end.",
                 "Space",
@@ -800,7 +823,8 @@ mod transport_label_tests {
 
     #[test]
     fn next_and_previous_name_what_they_will_play_or_say_restart() {
-        let mut m = UiModel { can_next: true, next_label: Some("Dawn \u{2014} Ada".into()), ..UiModel::default() };
+        let mut m =
+            UiModel { can_next: true, next_label: Some("Dawn \u{2014} Ada".into()), ..UiModel::default() };
         m.prev_label = Some("Dusk \u{2014} Bo".into());
         let text = |b, m: &UiModel| btn_text(b, m, false, View::Albums).unwrap().0;
         assert_eq!(text(Btn::Next, &m), "Next: Dawn \u{2014} Ada");

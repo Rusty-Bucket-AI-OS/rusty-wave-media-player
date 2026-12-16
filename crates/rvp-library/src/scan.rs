@@ -9,7 +9,7 @@ use crate::fold::hash64;
 use crate::index::{FolderArt, Library};
 use crate::model::*;
 use crate::video::is_video_name;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use rvp_core::{Art, Error, StreamKind};
@@ -159,6 +159,7 @@ impl Library {
         self.roots[ri].name = name.to_string();
         let ri16 = ri as u16;
         self.report = Default::default();
+        self.scan_ids.clear();
         // The tracks of this root, by path.
         let mut known: BTreeMap<String, usize> = BTreeMap::new();
         for (i, t) in self.tracks.iter().enumerate() {
@@ -184,6 +185,7 @@ impl Library {
                         let t = &mut self.tracks[i];
                         t.src = f.id.clone();
                         if t.size != f.size || t.mtime_ms != f.mtime_ms {
+                            self.scan_ids.insert(f.path.clone(), t.id);
                             read.push(f.clone());
                         } else {
                             self.report.unchanged += 1;
@@ -262,9 +264,10 @@ impl Library {
         ScanPlan { root: ri16, read, read_videos }
     }
 
-    /// File the result of reading `entry` (a file of root `root`).
+    /// File the result of reading `entry`, a file of the plan [`Library::begin_scan`] made for root `root`.
     pub fn apply_tags(&mut self, root: u16, entry: &FileEntry, result: Result<TrackTags, Error>) {
-        let existing = self.tracks.iter().position(|t| t.root == root && t.path == entry.path);
+        let known = self.scan_ids.get(&entry.path).copied();
+        let existing = known.and_then(|id| self.tracks.binary_search_by_key(&id, |t| t.id).ok());
         let id = match existing {
             Some(i) => self.tracks[i].id,
             None => {
@@ -340,6 +343,7 @@ impl Library {
                 self.report.changed += 1;
             }
             None => {
+                self.scan_ids.insert(entry.path.clone(), id);
                 self.tracks.push(t);
                 self.report.added += 1;
             }
@@ -393,22 +397,19 @@ impl Library {
     /// Folder pictures that still have to be read: `(root, directory, id to open, size)`. Only directories that have a track
     /// without an embedded picture are worth the read.
     pub fn pending_folder_art(&self) -> Vec<(u16, String, String, u64)> {
-        let mut out = Vec::new();
-        for ((root, dir), fa) in &self.folder_art {
-            if fa.read || fa.id.is_empty() {
-                continue;
-            }
-            let needed = self.tracks.iter().any(|t| {
-                t.root == *root
-                    && !t.art_embedded
-                    && !t.unreadable
-                    && self.folder_art_dir(t) == Some(dir.as_str())
-            });
-            if needed {
-                out.push((*root, dir.clone(), fa.id.clone(), fa.size));
-            }
-        }
-        out
+        let needed: BTreeSet<(u16, &str)> = self
+            .tracks
+            .iter()
+            .filter(|t| !t.art_embedded && !t.unreadable)
+            .filter_map(|t| Some((t.root, self.folder_art_dir(t)?)))
+            .collect();
+        self.folder_art
+            .iter()
+            .filter(|((root, dir), fa)| {
+                !fa.read && !fa.id.is_empty() && needed.contains(&(*root, dir.as_str()))
+            })
+            .map(|((root, dir), fa)| (*root, dir.clone(), fa.id.clone(), fa.size))
+            .collect()
     }
 
     /// The directory (of the track's own and its parents) whose folder picture serves the track.
@@ -461,6 +462,7 @@ impl Library {
         for k in unused {
             self.thumbs.remove(k);
         }
+        self.scan_ids.clear();
         self.rebuild();
     }
 

@@ -191,6 +191,11 @@ pub enum Ev {
         /// Root id.
         root: String,
     },
+    /// Devices of a kind the app has listed came or went.
+    DevicesChanged {
+        /// `bucket_v0_sys::device_kind` value.
+        kind: u32,
+    },
     /// A kind this version does not know (ignored).
     Unknown(u16),
 }
@@ -267,6 +272,7 @@ pub fn decode(e: &Event) -> Ev {
         }
         ev::AUDIO_ERROR => Ev::AudioError { stream: e.i32_at(16), error: e.i32_at(20) },
         ev::LIBRARY_CHANGED => Ev::LibraryChanged { root: root(16) },
+        ev::DEVICES_CHANGED => Ev::DevicesChanged { kind: e.u32_at(16) },
         other => Ev::Unknown(other),
     }
 }

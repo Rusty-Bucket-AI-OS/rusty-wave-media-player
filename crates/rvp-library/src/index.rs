@@ -136,6 +136,8 @@ pub struct Library {
     pub(crate) history: crate::history::History,
     /// The host's calendar: now (seconds since 1970) and the local offset from UTC, for dating the history.
     pub(crate) calendar: (i64, i32),
+    /// While a scan runs: the ids of the files of its root that are read again or were just added, by path.
+    pub(crate) scan_ids: BTreeMap<String, TrackId>,
     /// What the last scan did.
     pub report: ScanReport,
 }

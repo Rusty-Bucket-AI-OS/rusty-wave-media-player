@@ -1,4 +1,4 @@
-//! Saved playlists: lists of library tracks (and entries that could not be matched to one), with M3U, M3U8 and PLS import and
+//! Saved playlists: lists of library tracks and videos (and entries that could not be matched to one), with M3U, M3U8 and PLS import and
 //! export. Entries that match nothing are kept and flagged as missing, never dropped.
 use crate::fold::fold;
 use crate::index::Library;
@@ -17,7 +17,7 @@ pub struct PlEntry {
     pub title: Option<String>,
     /// Length in whole seconds.
     pub seconds: Option<f64>,
-    /// The library track it resolved to, if any. `None` means missing.
+    /// The library item (a track or a video: one id space) it resolved to, if any. `None` means missing.
     pub track: Option<TrackId>,
 }
 
@@ -129,7 +129,40 @@ impl Library {
         }
     }
 
-    fn entry_for(&self, id: TrackId) -> Option<PlEntry> {
+    /// The length of a playlist: the sum of the lengths that are known (the library's, else what the playlist file said), in microseconds, and
+    /// how many entries have none.
+    pub fn playlist_duration(&self, p: &SavedPlaylist) -> (i64, usize) {
+        let (mut known, mut unknown) = (0i64, 0usize);
+        for e in &p.entries {
+            let lib = e
+                .track
+                .and_then(|t| self.track(t).map(|t| t.duration_us).or(self.video(t).map(|v| v.duration_us)))
+                .filter(|d| *d > 0);
+            match lib.or(e.seconds.filter(|s| *s > 0.0).map(|s| (s * 1_000_000.0) as i64)) {
+                Some(d) => known += d,
+                None => unknown += 1,
+            }
+        }
+        (known, unknown)
+    }
+
+    /// Append entries as they are (a queue saved as a playlist: items that are not library tracks are kept by their path).
+    pub fn playlist_add_entries(&mut self, id: u32, entries: Vec<PlEntry>) {
+        if let Some(p) = self.playlist_mut(id) {
+            p.entries.extend(entries);
+        }
+    }
+
+    /// The entry for library item `id`: a track or a video (they share one id space).
+    pub fn entry_for(&self, id: TrackId) -> Option<PlEntry> {
+        if let Some(v) = self.video(id) {
+            return Some(PlEntry {
+                path: v.path.clone(),
+                title: Some(v.display_title().to_string()),
+                seconds: whole_seconds(v.duration_us),
+                track: Some(id),
+            });
+        }
         let t = self.track(id)?;
         Some(PlEntry {
             path: t.path.clone(),
@@ -167,6 +200,40 @@ impl Library {
         }
     }
 
+    /// Move the entries at `indices` as one block, in their order, to right before the entry at `before` (the length: to the end).
+    /// Returns where the block begins now, if there was anything to move.
+    pub fn playlist_move_block(&mut self, id: u32, indices: &[usize], before: usize) -> Option<usize> {
+        let p = self.playlists.iter_mut().find(|p| p.id == id)?;
+        let picked = |i: usize| indices.contains(&i);
+        let at = (0..before.min(p.entries.len())).filter(|&i| !picked(i)).count();
+        let mut stay = Vec::with_capacity(p.entries.len());
+        let mut block = Vec::new();
+        for (i, e) in core::mem::take(&mut p.entries).into_iter().enumerate() {
+            if picked(i) { block.push(e) } else { stay.push(e) }
+        }
+        let any = !block.is_empty();
+        stay.splice(at..at, block);
+        p.entries = stay;
+        if any {
+            self.playlists_dirty = true;
+            self.rev += 1;
+        }
+        any.then_some(at)
+    }
+
+    /// Put the playlists `ids` as one block, in their order, right before playlist `before` (`None`: at the end).
+    pub fn move_playlists(&mut self, ids: &[u32], before: Option<u32>) {
+        let end = self.playlists.len();
+        let to = before.and_then(|b| self.playlists.iter().position(|p| p.id == b)).unwrap_or(end);
+        let at = self.playlists[..to].iter().filter(|p| !ids.contains(&p.id)).count();
+        let (block, mut stay): (Vec<_>, Vec<_>) =
+            core::mem::take(&mut self.playlists).into_iter().partition(|p| ids.contains(&p.id));
+        stay.splice(at..at, block);
+        self.playlists = stay;
+        self.playlists_dirty = true;
+        self.rev += 1;
+    }
+
     /// Replace the entries of a playlist with `tracks` (saving the queue over an existing playlist).
     pub fn playlist_set(&mut self, id: u32, tracks: &[TrackId]) {
         let entries: Vec<PlEntry> = tracks.iter().filter_map(|&t| self.entry_for(t)).collect();
@@ -180,17 +247,28 @@ impl Library {
     pub fn resolve_path(&self, path: &str) -> Option<TrackId> {
         let want = components(path);
         let name = want.last()?;
-        let cands = self.by_file.get(name)?;
         let mut best: Option<(usize, TrackId)> = None;
-        for &id in cands {
-            let Some(t) = self.track(id) else { continue };
-            let mut have = components(&t.path);
-            if let Some(r) = self.roots.get(t.root as usize) {
+        let mut consider = |id: TrackId, item_path: &str, root: u16| {
+            let mut have = components(item_path);
+            if let Some(r) = self.roots.get(root as usize) {
                 have.insert(0, fold(&r.name));
             }
             let score = want.iter().rev().zip(have.iter().rev()).take_while(|(a, b)| a == b).count();
             if score >= 1 && best.is_none_or(|(s, _)| score > s) {
                 best = Some((score, id));
+            }
+        };
+        for &id in self.by_file.get(name).map_or(&[][..], |c| &c[..]) {
+            if let Some(t) = self.track(id) {
+                consider(id, &t.path, t.root);
+            }
+        }
+        // A playlist may hold videos too (they share the tracks' id space).
+        let suffix = alloc::format!("/{name}");
+        for v in self.videos.iter().filter(|v| !v.unreadable) {
+            let folded = fold(&v.path.replace('\\', "/"));
+            if folded == *name || folded.ends_with(&suffix) {
+                consider(v.id, &v.path, v.root);
             }
         }
         best.map(|(_, id)| id)
@@ -202,7 +280,12 @@ impl Library {
         let mut changed = false;
         for p in &mut lists {
             for e in &mut p.entries {
-                if e.track.is_some_and(|t| self.track(t).is_none_or(|t| t.unreadable)) {
+                let gone = |t: TrackId| match (self.track(t), self.video(t)) {
+                    (Some(t), _) => t.unreadable,
+                    (None, Some(v)) => v.unreadable,
+                    (None, None) => true,
+                };
+                if e.track.is_some_and(gone) {
                     e.track = None;
                     changed = true;
                 }
@@ -287,6 +370,24 @@ mod tests {
     }
 
     #[test]
+    fn a_playlists_length_sums_what_is_known_and_counts_what_is_not() {
+        let mut l = library();
+        l.tracks.iter_mut().find(|t| t.id == 1).unwrap().duration_us = 90_000_000;
+        l.tracks.iter_mut().find(|t| t.id == 2).unwrap().duration_us = 0;
+        let id = l.create_playlist("x");
+        l.playlist_add(id, &[1, 2]);
+        let gone = |seconds| PlEntry { path: "/gone.flac".into(), title: None, seconds, track: None };
+        l.playlist_add_entries(id, vec![gone(Some(30.0)), gone(None)]);
+        let p = l.playlist(id).unwrap().clone();
+        assert_eq!(p.entries.len(), 4);
+        assert_eq!(
+            l.playlist_duration(&p),
+            (120_000_000, 2),
+            "the library's length, else the file's; two have none"
+        );
+    }
+
+    #[test]
     fn m3u8_and_pls_round_trip_with_missing_entries() {
         let mut l = library();
         let text = "\u{feff}#EXTM3U\r\n#EXTINF:215,Some Title\r\nAurora Vale/Polar Nights/02 Ember.mp3\r\n/gone/away.flac\r\n#EXTINF:-1,Stream\r\nhttp://x/y\r\n";
@@ -358,5 +459,35 @@ mod tests {
         assert_eq!(ListFormat::from_name("a.M3U8"), Some(ListFormat::M3u8));
         assert_eq!(ListFormat::from_name("a.pls"), Some(ListFormat::Pls));
         assert_eq!(ListFormat::from_name("a.mp3"), None);
+    }
+
+    #[test]
+    fn blocks_of_entries_and_whole_playlists_move_together() {
+        let mut l = Library::new();
+        let id = l.create_playlist("a");
+        let e =
+            |n: usize| PlEntry { path: alloc::format!("{n}.mp3"), title: None, seconds: None, track: None };
+        l.playlist_add_entries(id, (0..6).map(e).collect());
+        let names = |l: &Library| -> String {
+            l.playlist(id).unwrap().entries.iter().map(|e| e.path.chars().next().unwrap()).collect()
+        };
+        assert_eq!(l.playlist_move_block(id, &[4, 1], 3), Some(2));
+        assert_eq!(names(&l), "021435");
+        assert_eq!(l.playlist_move_block(id, &[0], 6), Some(5));
+        assert_eq!(names(&l), "214350");
+        assert_eq!(l.playlist_move_block(id, &[2, 3], 0), Some(0));
+        assert_eq!(names(&l), "432150");
+        assert_eq!(l.playlist_move_block(id, &[], 2), None);
+        assert_eq!(l.playlist_move_block(99, &[0], 2), None);
+        let (b, c) = (l.create_playlist("b"), l.create_playlist("c"));
+        l.move_playlists(&[c], Some(id));
+        assert_eq!(l.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [c, id, b]);
+        l.move_playlists(&[c, id], None);
+        assert_eq!(l.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [b, c, id]);
+        // The order is what is saved.
+        let bytes = l.save_playlists();
+        let mut again = Library::new();
+        again.load_playlists(&bytes).unwrap();
+        assert_eq!(again.playlists().iter().map(|p| p.id).collect::<Vec<_>>(), [b, c, id]);
     }
 }

@@ -232,8 +232,10 @@ impl RbPlayer {
     fn on_event(&mut self, e: Ev) {
         match e {
             Ev::Key { down, key, mods, repeat } => {
+                let mods = map_mods(mods);
+                // Clicks carry no modifiers here: what is held comes from the keys (Ctrl+click and Shift+click in the lists).
+                self.push(InputEvent::Modifiers(mods));
                 if let Some(key) = map_key(key) {
-                    let mods = map_mods(mods);
                     self.push(if down {
                         InputEvent::KeyDown { key, mods, repeat }
                     } else {
@@ -339,6 +341,11 @@ impl RbPlayer {
             }
             Ev::AudioDeviceChanged { stream, rate, channels } => {
                 self.host.audio.device_changed(stream, rate, channels)
+            }
+            Ev::DevicesChanged { kind } => {
+                if let Some(o) = &mut self.host.outputs {
+                    o.on_changed(kind);
+                }
             }
             Ev::AudioError { stream, error } => {
                 if self.host.audio.stream() == Some(stream) {

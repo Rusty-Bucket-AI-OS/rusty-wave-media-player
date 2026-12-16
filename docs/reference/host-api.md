@@ -167,7 +167,7 @@ needs the HEVC Video Extensions) in `crates/rvp-platform-video`. Rusty Bucket ha
 
 ## Rusty Bucket mapping (M12)
 
-`rvp-host-rb` implements these traits on Rusty Bucket's App API (`bucket_v0`, draft v0.3) through the raw bindings of `bucket-v0-sys`. The
+`rvp-host-rb` implements these traits on Rusty Bucket's App API (`bucket_v0`, draft v0.3 and the device calls of v0.19) through the raw bindings of `bucket-v0-sys`. The
 mapping table is in the crate's docs and in `../rust-os/docs/developer/app-api.md`; what is specific to it:
 
 - **Capabilities decide which optional interface exists**: `now_playing()` needs `NOW_PLAYING`, `visualizer()` needs `VISUALIZER` (the shell shows
@@ -197,7 +197,7 @@ Answers from the Rusty Bucket side (v0.3 clarifications, 2026-10-05) and what th
 8. `IO_READY` only means "retry now"; a retry may return `-IO` (a failed fetch): the player shows the error (files) or starts without the value (keys, with a log line).
 
 `restart()` and `exit()` do not return; the adapter's `restart` therefore returns only when the OS refused. The adapter writes trace lines (log level 4: `np.meta`,
-`np.playback`, `np.command`, `audio.open`, `audio.paused`, `audio.exit`, `library.*`, `threads:`, `open`), which the Simulator scenarios read.
+`np.playback`, `np.command`, `audio.open`, `audio.paused`, `audio.exit`, `output.choose`, `library.*`, `threads:`, `open`), which the Simulator scenarios read.
 
 ## First run, default folders and the default media player
 
@@ -250,6 +250,34 @@ fn net(&mut self) -> Option<&mut dyn Net> { None }      // on Host
 One bounded GET (2 MiB) of a text document, polled. Only the theme dialog uses it, and only when the user presses *Preview* on a link. The desktop answers through the
 update client (HTTPS only); a page answers with `fetch` (a cross-origin link the server does not allow fails, and the dialog tells the person to paste the CSS instead);
 Rusty Bucket keeps the default and the dialog says to paste.
+
+## Choosing the sound output (`OutputDevices`)
+
+Optional, `Host::outputs() -> Option<&mut dyn OutputDevices>` (default `None`: Settings then has no "Audio output" button).
+
+```rust
+pub struct OutputDevice { pub id: String, pub name: String, pub is_default: bool, pub in_use: bool }
+pub trait OutputDevices {
+    fn list(&mut self) -> Result<Vec<OutputDevice>, HostError>;
+    fn chosen(&mut self) -> Option<String>;
+    fn choose(&mut self, id: Option<&str>) -> Result<(), HostError>;
+    fn take_changed(&mut self) -> bool;
+}
+```
+
+- The **host owns the choice**: it keeps it across runs and while the device is unplugged, plays on the system default meanwhile and
+  returns to the device when it is back. What is playing moves without a new `AudioSink::open`. `None` follows the system default.
+- **Ids are opaque** and stable across a replug and a restart. The app remembers the chosen device's id and name (`output_id`, `output_name`
+  in `settings/app`) only to name it while it is away.
+- `take_changed` is polled every tick; the app lists at the start and again after a change.
+- The page (Settings, **Audio output**) has the system default first, then each device; an unplugged choice stays, marked "(unplugged)", and the
+  text says what plays meanwhile.
+
+| Host | State |
+| --- | --- |
+| Rusty Bucket | Done over App API v0.19 (`device_list`, `device_choose`, `device_chosen`, event 54 `DEVICES_CHANGED`); an older system has no button. |
+| Desktop | Not yet. It opens the system default through `cpal`. On Linux `cpal` uses ALSA, whose list is dozens of raw entries without Bluetooth outputs, so a usable list needs `cpal`'s `pulseaudio` or `pipewire` backend (a new dependency). On Windows `cpal`'s own list would do. |
+| Browser | Not yet (`AudioContext.setSinkId`, where the browser has it). |
 
 ## The audio output failing (`AudioSink::issue`, `maintain`, `take_recovered`)
 
@@ -322,7 +350,7 @@ Formats and what is kept: MP3 (ID3v2.4; v2.2/v2.3 tags are upgraded, unknown fra
 audio pages' contents untouched, covers as `METADATA_BLOCK_PICTURE`), MP4/M4A (`ilst` atoms; chunk offsets moved when the movie box grows, a `free` box fills the gap when it shrinks). The audio is
 never changed.
 
-Storage keys added: `library/favorites` (hearts, kept by folder name, file name and length, so they survive rescans and moves), and the settings `tooltips`, `viz_cycle`, `viz_random`, `viz_secs` in
+Storage keys added: `library/favorites` (hearts, kept by folder name, file name and length, so they survive rescans and moves), and the settings `tooltips`, `viz_cycle`, `viz_random`, `viz_secs`, `now_playing_songs` (`visualizer` or `art`) in
 `settings/app` (these load on every host, also one without `AppServices`).
 
 ## `window.rvp.snapshot()`: the stable subset
@@ -334,7 +362,7 @@ fields are only ever added:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | string | The app's version, `1.0.0-rc9.1` (a pre-release keeps its suffix). |
+| `version` | string | The app's version, `1.0.0-rc9.4` (a pre-release keeps its suffix). |
 | `ready` | boolean | `true` once the player runs; `false` while the page restarts it after a crash (then `state` is `"recovering"` and the rest is the last known). |
 | `state` | string | `idle`, `opening`, `paused`, `buffering`, `playing`, `ended`, `failed`, or `recovering` (the page is restarting the player). |
 | `position_us` | integer | Playback position of the current item, microseconds (0 when idle). |
@@ -348,6 +376,7 @@ are what the Rusty Bucket and desktop hosts' smoke output reports where they rep
 
 ## Changes
 
+- 2026-12-16: optional `OutputDevices` capability and `Host::outputs`; `output_id` and `output_name` in `settings/app`; the Rusty Bucket adapter uses the device calls of App API v0.19.
 - 2026-10-05: first version (M8).
 - 2026-10-05: `Library` capability, effects for folders and playlist files, storage keys (M10).
 - 2026-10-05: `Host::stable_ids`, the saved queue and position keys, the thumbnail budget (M11).

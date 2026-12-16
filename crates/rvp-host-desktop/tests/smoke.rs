@@ -343,7 +343,7 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         .map(|s| s.to_string())
         .collect()
     };
-    // First run: U opens the panel; Space turns the crossfade on, Tab and Right make it 6 s, two Downs (past "echo out on skip") and Space turn the
+    // First run: U opens the panel; Space turns the crossfade on, Tab and Right make it 6 s, three Downs (past the video crossfade and "echo out on skip") and Space turn the
     // automatic level on, Down and Left aim it a LUFS lower, Down and Right level by album; Escape closes.
     let mut a = base(&r1);
     for (t, k) in [
@@ -351,7 +351,8 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         ("1.5", "Space"),
         ("2", "Tab"),
         ("2.5", "Right"),
-        ("2.8", "Down"), // echo out on skip
+        ("2.7", "Down"),  // crossfade video playlists
+        ("2.85", "Down"), // echo out on skip
         ("3", "Down"),
         ("3.4", "Space"),
         ("3.8", "Down"),
@@ -375,6 +376,7 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         .expect("settings/audio in the data directory");
     assert!(
         saved.contains("crossfade=1")
+            && saved.contains("crossfade_video=0")
             && saved.contains("crossfade_secs=6")
             && saved.contains("level_mode=album"),
         "{saved}"
@@ -442,6 +444,18 @@ fn playerctl(player: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// Ask the player until `ok` likes the answer, at most 10 s (a busy machine takes its time to carry a command out); the last answer.
+fn playerctl_until(player: &str, args: &[&str], ok: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let got = playerctl(player, args);
+        if ok(&got) || Instant::now() >= deadline {
+            return got;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn playerctl_reads_and_drives_it_over_mpris() {
     let _turn = one_at_a_time();
@@ -495,38 +509,35 @@ fn playerctl_reads_and_drives_it_over_mpris() {
         std::thread::sleep(Duration::from_millis(250));
     };
     // Metadata and state.
-    std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(playerctl(&name, &["metadata", "xesam:title"]), "Tagged Tone");
+    let title = playerctl_until(&name, &["metadata", "xesam:title"], |t| t == "Tagged Tone");
+    assert_eq!(title, "Tagged Tone");
     assert_eq!(playerctl(&name, &["metadata", "xesam:artist"]), "Test Artist");
     assert_eq!(playerctl(&name, &["metadata", "xesam:album"]), "Test Album");
-    assert_eq!(playerctl(&name, &["status"]), "Playing");
+    assert_eq!(playerctl_until(&name, &["status"], |s| s == "Playing"), "Playing");
     let len: f64 = playerctl(&name, &["metadata", "mpris:length"]).parse().unwrap();
     assert!((59_000_000.0..=61_000_000.0).contains(&len), "{len}");
     // Pause and resume.
     playerctl(&name, &["pause"]);
-    std::thread::sleep(Duration::from_millis(600));
-    assert_eq!(playerctl(&name, &["status"]), "Paused");
+    assert_eq!(playerctl_until(&name, &["status"], |s| s == "Paused"), "Paused");
     let p1: f64 = playerctl(&name, &["position"]).parse().unwrap();
     std::thread::sleep(Duration::from_millis(800));
     let p2: f64 = playerctl(&name, &["position"]).parse().unwrap();
     assert!((p2 - p1).abs() < 0.2, "paused but moving: {p1} -> {p2}");
     // Seek.
     playerctl(&name, &["position", "30"]);
-    std::thread::sleep(Duration::from_millis(800));
-    let p3: f64 = playerctl(&name, &["position"]).parse().unwrap();
+    let there = |s: &str| s.parse().is_ok_and(|p: f64| (29.0..=31.5).contains(&p));
+    let p3: f64 = playerctl_until(&name, &["position"], there).parse().unwrap();
     assert!((29.0..=31.5).contains(&p3), "seek to 30 s landed at {p3}");
     playerctl(&name, &["play"]);
-    std::thread::sleep(Duration::from_millis(1000));
-    assert_eq!(playerctl(&name, &["status"]), "Playing");
+    assert_eq!(playerctl_until(&name, &["status"], |s| s == "Playing"), "Playing");
     // The volume reads back what the player does, whoever set it: `playerctl volume 0.3` (the slider follows), and the player's own
     // keys are not covered here, the app test checks every source.
     playerctl(&name, &["volume", "0.3"]);
-    std::thread::sleep(Duration::from_millis(600));
-    let v: f64 = playerctl(&name, &["volume"]).parse().unwrap();
+    let set = |s: &str| s.parse().is_ok_and(|v: f64| (v - 0.3).abs() < 0.01);
+    let v: f64 = playerctl_until(&name, &["volume"], set).parse().unwrap();
     assert!((v - 0.3).abs() < 0.01, "volume 0.3 reads back as {v}");
     playerctl(&name, &["stop"]);
-    std::thread::sleep(Duration::from_millis(800));
-    assert_ne!(playerctl(&name, &["status"]), "Playing");
+    assert_ne!(playerctl_until(&name, &["status"], |s| s != "Playing"), "Playing");
     drop(child);
     std::fs::remove_dir_all(dir).ok();
 }

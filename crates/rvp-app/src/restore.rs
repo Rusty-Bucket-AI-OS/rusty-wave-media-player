@@ -264,7 +264,7 @@ impl App {
         self.restore.pending = None;
         self.restore.starting = true;
         self.restore.forced_pos = Some(pos);
-        self.play_item(host, id);
+        self.play_item(host, id, true);
         self.restore.starting = false;
         if let Some(s) = &mut self.session {
             s.pause(now);

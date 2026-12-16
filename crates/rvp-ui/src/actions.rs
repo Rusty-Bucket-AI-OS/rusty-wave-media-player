@@ -14,6 +14,8 @@ pub const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0];
 /// Something the user asked for. The application applies it to the player.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
+    /// The user closed a dismissable note (its close mark, a click on it, or Esc).
+    NoteDismissed,
     /// Ask the host for a file (picker).
     OpenFile,
     /// Toggle play and pause.
@@ -131,6 +133,8 @@ pub enum Action {
     SetCrossfade(bool),
     /// The length of the crossfade, seconds.
     SetCrossfadeSecs(u8),
+    /// "Crossfade video playlists" on or off.
+    SetCrossfadeVideo(bool),
     /// "Echo out on skip" on or off.
     SetEchoSkip(bool),
     /// Automatic level on or off.
@@ -555,6 +559,14 @@ pub fn audio_effects_menu(model: &UiModel) -> Vec<MenuItem> {
         .sep(),
         MenuItem::parent("Crossfade length", lengths),
         plain(
+            if a.crossfade_video {
+                "Crossfade video playlists: on"
+            } else {
+                "Crossfade video playlists: off"
+            },
+            Action::SetCrossfadeVideo(!a.crossfade_video)
+        ),
+        plain(
             if a.echo_skip { "Echo out on skip: on" } else { "Echo out on skip: off" },
             Action::SetEchoSkip(!a.echo_skip)
         ),
@@ -715,6 +727,7 @@ mod tests {
         assert!(
             reachable.contains(&Action::SetCrossfade(true))
                 && reachable.contains(&Action::SetAutoLevel(true))
+                && reachable.contains(&Action::SetCrossfadeVideo(true))
         );
         for secs in 2..=10 {
             assert!(reachable.contains(&Action::SetCrossfadeSecs(secs)), "{secs} s");
@@ -729,6 +742,7 @@ mod tests {
         m.audio = rvp_core::AudioSettings {
             crossfade: true,
             crossfade_secs: 7,
+            crossfade_video: true,
             auto_level: true,
             target_lufs: -18,
             level_mode: LevelMode::Album,
@@ -737,6 +751,7 @@ mod tests {
         let items = audio_effects_menu(&m);
         let by = |label: &str| items.iter().find(|i| i.label == label).unwrap();
         assert_eq!(by("Crossfade: on").action, Some(Action::SetCrossfade(false)));
+        assert_eq!(by("Crossfade video playlists: on").action, Some(Action::SetCrossfadeVideo(false)));
         assert_eq!(by("Auto-level: on").action, Some(Action::SetAutoLevel(false)));
         assert_eq!(by("Echo out on skip: on").action, Some(Action::SetEchoSkip(false)));
         assert!(by("Level whole albums").checked && !by("Level each track").checked);

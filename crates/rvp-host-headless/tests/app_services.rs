@@ -435,6 +435,8 @@ fn the_right_click_menu_reaches_the_update_check() {
     r.send(InputEvent::PointerMove { x: 600.0, y: 300.0 });
     r.send(InputEvent::PointerDown { x: 600.0, y: 300.0, button: PointerButton::Secondary });
     r.send(InputEvent::PointerUp { x: 600.0, y: 300.0, button: PointerButton::Secondary });
+    // The menu is taller than this window: its last entries are a turn of the wheel away.
+    r.send(InputEvent::Wheel { dx: 0.0, dy: 2000.0 });
     let rows = r.app.ui().menu_rows();
     let (_, rect, enabled) = rows
         .iter()
@@ -496,6 +498,7 @@ fn settings_lists_what_the_host_can_do_and_works_without_a_host() {
         [
             "Audio settings\u{2026}",
             "Theme\u{2026}",
+            "Now Playing for songs: visualizer",
             "Visualizer order: in turn",
             "Visualizer cycle time: 1 min",
             "Close"
@@ -514,6 +517,7 @@ fn settings_lists_what_the_host_can_do_and_works_without_a_host() {
         [
             "Audio settings\u{2026}",
             "Theme\u{2026}",
+            "Now Playing for songs: visualizer",
             "Visualizer order: in turn",
             "Visualizer cycle time: 1 min",
             "Set as default media player\u{2026}",

@@ -3,6 +3,7 @@
 use crate::font::Face;
 use crate::gfx::{FrameBuffer, Paint, RectF, fade};
 use crate::icon::Icon;
+use crate::lib_ui::LibCtx;
 use crate::model::{MediaState, UiModel, format_time};
 use crate::tk as t;
 use crate::ui::{Btn, Layout, Panel, Target, Ui};
@@ -27,19 +28,18 @@ impl Ui {
         }
     }
 
-    /// Draw the chrome over the base layer.
-    pub fn draw_overlay(&mut self, fb: &mut FrameBuffer, model: &UiModel) {
+    /// Draw the chrome over the base layer. `ctx` has the album art of a song.
+    pub fn draw_overlay(&mut self, fb: &mut FrameBuffer, model: &UiModel, ctx: Option<&LibCtx<'_>>) {
         let l = self.layout(model);
         if !model.has_media() {
             self.draw_welcome(fb, &l);
         } else {
-            if !model.has_video
-                && matches!(
-                    model.state,
-                    MediaState::Paused | MediaState::Playing | MediaState::Buffering | MediaState::Ended
-                )
-            {
-                self.draw_audio_hero(fb, &l, model);
+            if Self::song_on(model) {
+                if self.viz_shown(model) {
+                    self.draw_song_title(fb, &l, model);
+                } else {
+                    self.draw_audio_hero(fb, &l, model, ctx);
+                }
             }
             match model.state {
                 MediaState::Failed => self.draw_error(fb, &l, model),
@@ -180,8 +180,45 @@ impl Ui {
         self.text(fb, Face::Mono, 11.5, cx - hw * 0.5, hint_y, hints, t::text_dim(), 1.0, 0.0);
     }
 
-    fn draw_audio_hero(&mut self, fb: &mut FrameBuffer, l: &Layout, model: &UiModel) {
+    /// Title and artist of a song in the lower left, over the visualizer.
+    fn draw_song_title(&mut self, fb: &mut FrameBuffer, l: &Layout, model: &UiModel) {
         let s = l.s;
+        let x = (40.0 * s).min(l.w * 0.06);
+        let foot = l.bar_top - 34.0 * s;
+        fb.fill_rect_paint(
+            RectF::new(0.0, foot - 120.0 * s, l.w, l.h - foot + 120.0 * s),
+            Paint::Vertical(CLEAR, fade(t::ink_900(), 0.78)),
+            1.0,
+        );
+        let mut y = foot;
+        if !model.artist.is_empty() {
+            let a = self.fonts.fit(Face::SansMedium, 18.0 * s, &model.artist, l.w - 2.0 * x);
+            self.text(fb, Face::SansMedium, 18.0, x, y, &a, t::text_body(), 1.0, 0.0);
+            y -= 34.0 * s;
+        }
+        let name = self.fonts.fit(Face::SansBold, 30.0 * s, &model.title, l.w - 2.0 * x);
+        self.text(fb, Face::SansBold, 30.0, x, y, &name, t::text_strong(), 1.0, -0.4);
+    }
+
+    /// A song without the visualizer: its cover, or a round badge if it has none, and the title.
+    fn draw_audio_hero(
+        &mut self,
+        fb: &mut FrameBuffer,
+        l: &Layout,
+        model: &UiModel,
+        ctx: Option<&LibCtx<'_>>,
+    ) {
+        let s = l.s;
+        // As large as fits between the top and the bar, the title below it included.
+        let side = (l.bar_top - 130.0 * s).min(l.w - 64.0 * s).min(460.0 * s);
+        let cover = RectF::new((l.w - side) * 0.5, (l.bar_top - 50.0 * s - side) * 0.5, side, side);
+        if side >= 112.0 * s && ctx.is_some_and(|c| self.draw_song_cover(fb, c, cover, model.now_art)) {
+            let name = self.fonts.fit(Face::SansMedium, 18.0 * s, &model.title, l.w - 80.0 * s);
+            let w = self.text_w(Face::SansMedium, 18.0, &name, 0.0);
+            let y = cover.bottom() + 30.0 * s;
+            self.text(fb, Face::SansMedium, 18.0, (l.w - w) * 0.5, y, &name, t::text_body(), 1.0, 0.0);
+            return;
+        }
         let (cx, cy) = (l.w * 0.5, l.h * 0.5 - 20.0 * s);
         let ring = RectF::new(cx - 56.0 * s, cy - 56.0 * s, 112.0 * s, 112.0 * s);
         fb.fill_rrect(ring, 56.0 * s, Paint::Solid(fade(t::ink_700(), 0.9)), 1.0);
@@ -657,6 +694,7 @@ impl Ui {
         let left = until - self.now;
         let a = if self.config.reduce_motion { 1.0 } else { (left as f32 / 300_000.0).clamp(0.0, 1.0) };
         let (lines, r) = self.toast_layout(&text, l);
+        let note = self.toast_note;
         let rad = if lines.len() <= 1 { r.h * 0.5 } else { 18.0 * s };
         fb.shadow_rrect(r, rad, 6.0 * s, 20.0 * s, Rgba::new(5, 2, 15, 160), a);
         fb.fill_rrect(r, rad, Paint::Solid(fade(t::ink_800(), 0.94)), a);
@@ -672,6 +710,20 @@ impl Ui {
                 top + i as f32 * step,
                 ln,
                 t::text_strong(),
+                a,
+                0.0,
+            );
+        }
+        if note {
+            // The close mark, inside the right padding (the whole note is the hit area).
+            self.text(
+                fb,
+                Face::SansMedium,
+                12.0,
+                r.x + r.w - 14.0 * s,
+                top,
+                "\u{00d7}",
+                t::text_muted(),
                 a,
                 0.0,
             );
@@ -724,9 +776,21 @@ impl Ui {
             Paint::Solid(fade(t::white(), 0.07)),
             1.0,
         );
+        let (up, down) = p.more();
+        for (on, icon, y) in [
+            (up, Icon::ArrowUp, p.rect.y + p.pad * 0.5),
+            (down, Icon::ArrowDown, p.rect.bottom() - p.pad * 0.5),
+        ] {
+            if on {
+                self.icon(fb, icon, p.rect.cx(), y, 14.0, t::text_muted(), 1.0, false);
+            }
+        }
         for (i, it) in p.items.iter().enumerate() {
             let r = p.rows[i];
-            if it.separator && i > 0 {
+            if !p.shows(&r) {
+                continue;
+            }
+            if it.separator && i > 0 && p.shows(&p.rows[i - 1]) {
                 fb.fill_rect_paint(
                     RectF::new(r.x + 12.0 * s, r.y - 4.5 * s, r.w - 24.0 * s, 1.0 * s),
                     Paint::Solid(fade(t::white(), 0.09)),

@@ -190,6 +190,15 @@ bucket_functions! {
     fn audio_volume(h: i32, volume: f32) -> i32;
     /// Close the stream.
     fn audio_close(h: i32) -> i32;
+    // ---- Devices (v0.19) ----
+    /// List the devices of a kind ([`device_kind`](crate::device_kind)): one `ID<TAB>NAME<TAB>FLAGS` line each, FLAGS `-` or `default`,
+    /// `chosen`, `in_use` joined by `,`. Returns the full length. Listing a kind subscribes the app to `DEVICES_CHANGED` for it.
+    fn device_list(kind: i32, buf: *mut u8, cap: i32) -> i32;
+    /// Choose the device of a kind for this app (`len` 0: follow the system's default). Kept across runs and while the device is gone.
+    /// `-NOT_FOUND` when no such device is there now.
+    fn device_choose(kind: i32, id: *const u8, len: i32) -> i32;
+    /// This app's choice of a kind (0 bytes: it follows the system's default), even while that device is gone. Returns the full length.
+    fn device_chosen(kind: i32, buf: *mut u8, cap: i32) -> i32;
     // ---- Now playing ----
     /// Report what is playing.
     fn now_playing_metadata(meta: *const u8) -> i32;

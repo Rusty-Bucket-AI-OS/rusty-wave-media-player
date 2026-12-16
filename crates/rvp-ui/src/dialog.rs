@@ -184,8 +184,10 @@ impl Ui {
         };
         let row_w: f32 = widths.iter().sum::<f32>() + 8.0 * widths.len().saturating_sub(1) as f32;
         let stacked = row_w > inner / s;
-        let btn_h = 42.0;
-        // Lay the card out (unscaled units, relative to its top); a long checklist shrinks its rows until the card fits the window.
+        let mut btn_h = 42.0;
+        let mut btn_gap = 8.0;
+        // Lay the card out (unscaled units, relative to its top); a long checklist shrinks its rows until the card fits the window, and
+        // then a stack of buttons comes closer together.
         let mut row_h = if spec.compact { 34.0 } else { 60.0 };
         let (progress_y, input_y, toggle_ys, button_rects_rel, ch) = loop {
             let mut y = 72.0 + body_h;
@@ -212,9 +214,9 @@ impl Ui {
             let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
             if stacked {
                 for (i, _) in spec.buttons.iter().enumerate() {
-                    rects.push((0.0, buttons_top + i as f32 * (btn_h + 8.0), inner / s, btn_h));
+                    rects.push((0.0, buttons_top + i as f32 * (btn_h + btn_gap), inner / s, btn_h));
                 }
-                y = buttons_top + spec.buttons.len() as f32 * (btn_h + 8.0);
+                y = buttons_top + spec.buttons.len() as f32 * (btn_h + btn_gap);
             } else {
                 let mut x = inner / s - row_w;
                 for wd in &widths {
@@ -224,10 +226,17 @@ impl Ui {
                 y = buttons_top + if spec.buttons.is_empty() { 0.0 } else { btn_h };
             }
             let ch = (y + 28.0) * s;
-            if ch <= h - 16.0 * s || row_h <= 24.0 || spec.toggles.is_empty() {
+            if ch <= h - 16.0 * s {
                 break (progress_y, input_y, toggle_ys, rects, ch);
             }
-            row_h -= 2.0;
+            if row_h > 24.0 && !spec.toggles.is_empty() {
+                row_h -= 2.0;
+            } else if stacked && btn_h > 34.0 {
+                btn_h -= 1.0;
+                btn_gap -= 0.25;
+            } else {
+                break (progress_y, input_y, toggle_ys, rects, ch);
+            }
         };
         let card = RectF::new(((w - cw) * 0.5).max(0.0), ((h - ch) * 0.5).max(8.0 * s), cw, ch);
         let x0 = card.x + pad;
@@ -783,6 +792,7 @@ mod tests {
         let labels = [
             "Audio settings\u{2026}",
             "Theme\u{2026}",
+            "Now Playing for songs: visualizer",
             "Visualizer order: random",
             "Visualizer cycle time: 10 min",
             "Set as default media player\u{2026}",
@@ -804,6 +814,7 @@ mod tests {
                     desc: "Shift+V on the visualizer does the same. Reduced motion keeps it still.".into(),
                     on: false
                 },
+                DialogToggle { label: "Pause history".into(), desc: "Plays are not recorded.".into(), on: false },
             ],
             buttons: labels.iter().map(|l| DialogButton::new(l, *l == "Close")).collect(),
             compact: true,

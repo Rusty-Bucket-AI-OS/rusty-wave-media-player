@@ -466,6 +466,68 @@ fn a_video_remembers_where_it_was_left_and_the_marker_follows() {
     assert!(!r2.app.video_resume_fractions().contains_key(&id), "a finished film has no marker");
 }
 
+/// A saved position is used only when the film is played directly. Reached by Next or by the item before it running out, it starts
+/// from the beginning.
+#[test]
+fn a_video_reached_by_next_or_by_the_queue_running_on_starts_from_the_beginning() {
+    if skip() {
+        return;
+    }
+    const LONG_US: i64 = 30_000_000;
+    let d = folder("app_resume_moves");
+    std::fs::copy(fixture("av1_opus_60s.webm"), d.join("a.mp4")).unwrap();
+    let mut r = Rig::new(UiHost::new());
+    r.scan(&d);
+    let (a, b) = (r.id("a.mp4"), r.id("b.webm"));
+    r.act(Action::Lib(LibAction::Play(Scope::Video(a), Enqueue::Now)));
+    r.run(8_000);
+    r.act(Action::PlayPause);
+    r.run(200);
+    r.app.save_state(&mut r.host);
+    let raw = r.host.storage.0.get("resume:a.mp4").expect("the position is saved");
+    let ms = i64::from_le_bytes(raw.as_slice().try_into().unwrap());
+    assert!((6_000..10_000).contains(&ms), "{ms}");
+    let saved = r.host.storage.0.clone();
+    // A fresh run with that saved position, the short film playing and the long one right behind it in the queue.
+    let queued = || {
+        let mut host = UiHost::new();
+        host.storage.0 = saved.clone();
+        let mut r = Rig::new(host);
+        r.scan(&d);
+        r.act(Action::Lib(LibAction::Play(Scope::Video(b), Enqueue::Now)));
+        r.run(400);
+        r.act(Action::Lib(LibAction::Play(Scope::Video(a), Enqueue::Next)));
+        r.run(100);
+        r
+    };
+    let on_the_long_film = |r: &Rig| r.app.model().duration_us.is_some_and(|d| d > LONG_US);
+
+    let mut next = queued();
+    assert!(!on_the_long_film(&next));
+    next.act(Action::Next);
+    next.run(1_000);
+    assert!(on_the_long_film(&next), "Next went to the long film");
+    let pos = next.app.model().position_us / 1000;
+    assert!(pos < ms / 2, "reached by Next: at {pos} ms, saved {ms} ms");
+
+    let mut auto = queued();
+    auto.act(Action::SeekFraction(0.8));
+    auto.run(3_000);
+    assert!(on_the_long_film(&auto), "the queue ran on to the long film");
+    let pos = auto.app.model().position_us / 1000;
+    assert!(pos < ms / 2, "reached by the queue running on: at {pos} ms, saved {ms} ms");
+
+    // Played directly (a double-click), it resumes.
+    let mut host = UiHost::new();
+    host.storage.0 = saved.clone();
+    let mut direct = Rig::new(host);
+    direct.scan(&d);
+    direct.act(Action::Lib(LibAction::Play(Scope::Video(a), Enqueue::Now)));
+    direct.run(600);
+    let pos = direct.app.model().position_us / 1000;
+    assert!(pos > ms - 300, "played directly: at {pos} ms, saved {ms} ms");
+}
+
 #[test]
 fn a_queued_video_comes_back_after_a_restart() {
     if skip() {

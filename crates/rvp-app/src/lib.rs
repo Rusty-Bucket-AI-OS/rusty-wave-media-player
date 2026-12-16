@@ -14,6 +14,7 @@ extern crate std;
 mod history;
 mod library;
 pub mod messages;
+mod outputs;
 mod restore;
 mod services;
 mod setup;
@@ -32,7 +33,7 @@ use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use library::{LibState, RESUME_MIN_AUDIO_US, is_playlist_name};
-use rvp_core::settings::SETTINGS_KEY;
+use rvp_core::settings::{SETTINGS_KEY, SETTINGS_VERSION};
 use rvp_core::{AudioSettings, CodecFactory, LevelMode, LoudnessTags, Timestamp};
 use rvp_host::{
     FrameSink, Host, InputEvent, NowPlayingMeta, OpenRequest, PlayState, Playback, Rect, Storage,
@@ -72,6 +73,9 @@ const PREV_RESTART_US: Timestamp = 3_000_000;
 const LIVE_REDRAW_US: Timestamp = 50_000;
 /// Granularity of the position in the library face's bar (4 Hz).
 const LIB_LIVE_REDRAW_US: Timestamp = 250_000;
+
+/// A scan's count of files is redrawn at most this often (4 Hz): a scan files something on every tick.
+const SCAN_REDRAW_US: Timestamp = 250_000;
 
 /// Something the host has to do on the app's behalf.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +139,8 @@ pub struct App {
     /// The failure of the audio output that is being shown, and when its note was last put up.
     audio_issue: Option<rvp_host::AudioIssue>,
     audio_issue_at: Timestamp,
+    /// The user dismissed the audio-device note: no audio note or reminder for the rest of this session (memory only, never saved).
+    audio_notes_off: bool,
     /// The echo of the song just skipped, handed to the next session `start` makes.
     skip_throw: Option<rvp_core::echo::Throw>,
     can_quit: bool,
@@ -234,6 +240,7 @@ impl App {
             can_edit_tags: false,
             audio_issue: None,
             audio_issue_at: 0,
+            audio_notes_off: false,
             skip_throw: None,
             can_quit: false,
             force_draw: true,
@@ -365,8 +372,13 @@ impl App {
         if !self.settings_loaded {
             self.settings_loaded = true;
             if let Some(bytes) = rvp_core::task::block_on(host.storage().load(SETTINGS_KEY)) {
-                if let Some(s) = core::str::from_utf8(&bytes).ok().and_then(AudioSettings::from_text) {
+                let text = core::str::from_utf8(&bytes).unwrap_or_default();
+                if let Some(s) = AudioSettings::from_text(text) {
                     self.settings = s;
+                    // Text of an older version is written back in today's format.
+                    if AudioSettings::text_version(text).is_some_and(|v| v < SETTINGS_VERSION) {
+                        rvp_core::task::block_on(host.storage().store(SETTINGS_KEY, s.to_text().as_bytes()));
+                    }
                 }
             }
         }
@@ -458,7 +470,7 @@ impl App {
         if let Some(first) = first_new {
             if !append || idle {
                 self.lib.auto_mode = true;
-                self.play_item(host, first);
+                self.play_item(host, first, true);
             } else {
                 self.ui.show_toast(&format!("Added {} to the playlist", media.len()), now);
                 self.queued = None; // the end of the list moved: ask again
@@ -482,8 +494,10 @@ impl App {
         self.refresh_model(now);
     }
 
-    /// Start playing playlist item `id`.
-    fn play_item<H>(&mut self, host: &mut H, id: u32)
+    /// Start playing playlist item `id`. `resume` is true only for a direct play (a double-click, Play on one item, an opened file, the
+    /// queue restored at startup): then a saved position is taken up. Next, Back, the queue running on and a removed item pass false
+    /// and start from the beginning.
+    fn play_item<H>(&mut self, host: &mut H, id: u32, resume: bool)
     where
         H: Host<Video = FrameSink>,
         H::Source: 'static,
@@ -498,7 +512,7 @@ impl App {
             Ok(src) => {
                 self.save_resume(host, true);
                 self.playlist.set_current(id);
-                self.start(host, src, id, true);
+                self.start(host, src, id, resume);
             }
             Err(e) => {
                 self.ui.show_toast(
@@ -511,7 +525,7 @@ impl App {
 
     /// Play item `id` because the listener skipped to it (Next, or choosing another track): a song that is playing is thrown into an echo
     /// that fades out under the new one ("Echo out on skip"). Not for a natural end, Back, a seek, a pause or a video.
-    pub(crate) fn play_item_thrown<H>(&mut self, host: &mut H, id: u32)
+    pub(crate) fn play_item_thrown<H>(&mut self, host: &mut H, id: u32, resume: bool)
     where
         H: Host<Video = FrameSink>,
         H::Source: 'static,
@@ -520,7 +534,7 @@ impl App {
         if let Some(t) = &mut self.skip_throw {
             Session::lead_throw(host, t);
         }
-        self.play_item(host, id);
+        self.play_item(host, id, resume);
         self.skip_throw = None;
     }
 
@@ -530,28 +544,28 @@ impl App {
     where
         H: Host<Video = FrameSink>,
     {
-        const REMIND_US: Timestamp = 4_000_000;
+        // A changed problem is said at once; the same one is repeated at most once a minute, and only after its note has timed out.
+        const REMIND_US: Timestamp = 60_000_000;
         use rvp_host::AudioSink as _;
         host.audio().maintain();
         let issue = host.audio().issue();
         let recovered = host.audio().take_recovered();
-        match (&self.audio_issue, &issue) {
+        let note = match (&self.audio_issue, &issue) {
             (_, Some(new)) => {
                 let changed = self.audio_issue.as_ref() != Some(new);
-                if changed || (self.ui.toast_text().is_none() && now - self.audio_issue_at >= REMIND_US) {
-                    self.ui.show_toast(&new.message(), now);
+                let quiet = self.ui.toast_text().is_none() && now - self.audio_issue_at >= REMIND_US;
+                (changed || quiet).then(|| {
                     self.audio_issue_at = now;
-                }
+                    new.message()
+                })
             }
             (Some(_), None) => {
-                let device = recovered.clone().unwrap_or_default();
-                self.ui.show_toast(&rvp_host::AudioIssue::recovered_message(&device), now);
+                Some(rvp_host::AudioIssue::recovered_message(&recovered.clone().unwrap_or_default()))
             }
-            (None, None) => {
-                if let Some(device) = &recovered {
-                    self.ui.show_toast(&rvp_host::AudioIssue::recovered_message(device), now);
-                }
-            }
+            (None, None) => recovered.as_deref().map(rvp_host::AudioIssue::recovered_message),
+        };
+        if let Some(text) = note.filter(|_| !self.audio_notes_off) {
+            self.ui.show_note(&text, now);
         }
         self.audio_issue = issue;
     }
@@ -909,7 +923,7 @@ impl App {
         let ended = self.session.as_ref().is_some_and(|s| s.state() == SessionState::Ended);
         if ended && self.queued.is_none() {
             if let Some(next) = self.playlist.advance() {
-                self.play_item(host, next);
+                self.play_item(host, next, false);
             }
         }
     }
@@ -1090,7 +1104,7 @@ impl App {
             Action::SetSpeed(r) => self.set_speed(r as f64, now),
             Action::ResetSpeed => self.set_speed(1.0, now),
             Action::Next => match self.playlist.next() {
-                Some(id) => self.play_item_thrown(host, id),
+                Some(id) => self.play_item_thrown(host, id, false),
                 None => self.ui.show_toast("That's the end of the playlist.", now),
             },
             Action::Prev => {
@@ -1100,7 +1114,7 @@ impl App {
                         s.seek(0);
                     }
                 } else if let Some(id) = self.playlist.prev() {
-                    self.play_item(host, id);
+                    self.play_item(host, id, false);
                 }
             }
             Action::CycleRepeat => {
@@ -1122,13 +1136,13 @@ impl App {
                 self.requeue();
                 self.ui.show_toast(if on { "Shuffle on" } else { "Shuffle off" }, now);
             }
-            Action::PlayItem(id) => self.play_item_thrown(host, id),
+            Action::PlayItem(id) => self.play_item_thrown(host, id, true),
             Action::RemoveItem(id) => {
                 let was_current = self.playlist.remove(id);
                 self.requeue();
                 if was_current {
                     match self.playlist.current_id() {
-                        Some(next) => self.play_item(host, next),
+                        Some(next) => self.play_item(host, next, false),
                         None => {
                             self.session = None;
                             host.video().clear();
@@ -1286,6 +1300,7 @@ impl App {
             Action::DialogButton(n) => self.dialog_button(host, n, now),
             Action::DialogToggle(n) => self.dialog_toggle(host, n, now),
             Action::DialogClose => self.dialog_close(host, now),
+            Action::NoteDismissed => self.audio_notes_off = true,
             Action::DialogBack => self.dialog_back(now),
             Action::AudioBack => self.audio_back(now),
             Action::SetEchoSkip(on) => {
@@ -1296,6 +1311,13 @@ impl App {
                 let secs = self.settings.crossfade_secs;
                 self.settings_toast(
                     &if on { format!("Crossfade on ({secs} s)") } else { "Crossfade off".into() },
+                    now,
+                );
+            }
+            Action::SetCrossfadeVideo(on) => {
+                self.update_settings(host, |s| s.crossfade_video = on);
+                self.settings_toast(
+                    if on { "Crossfade video playlists on" } else { "Crossfade video playlists off" },
                     now,
                 );
             }
@@ -1460,6 +1482,7 @@ impl App {
         m.now_art = m.now_track.and_then(|t| self.lib.lib.track(t)).map_or(0, |t| t.art);
         m.now_favorite = m.now_track.is_some_and(|t| self.lib.lib.is_favorite(t));
         m.viz_cycle = self.svc.settings.viz_cycle;
+        m.song_art = self.svc.settings.song_art;
         self.ui.set_tooltips(self.svc.settings.tooltips);
         self.ui.set_rail_collapsed(self.svc.settings.rail_collapsed);
         m.repeat = match self.playlist.repeat() {
@@ -1475,7 +1498,10 @@ impl App {
         m.prev_label = if pos > PREV_RESTART_US || self.playlist.len() <= 1 {
             None
         } else {
-            self.playlist.peek_prev().filter(|&id| Some(id) != self.playlist.current_id()).map(|id| self.item_label(id))
+            self.playlist
+                .peek_prev()
+                .filter(|&id| Some(id) != self.playlist.current_id())
+                .map(|id| self.item_label(id))
         };
         if let Some(s) = &self.session {
             m.title = self.title.clone();
@@ -1587,7 +1613,7 @@ impl App {
             lib_mode,
             self.ui.lib_state().view(),
             self.ui.lib_state().detail().is_some(),
-            self.ui.lib_state().viz_on(),
+            self.ui.viz_shown(&self.model),
         );
         if has_media != self.last_has_media
             || lib_mode != self.last_lib_mode
@@ -1602,7 +1628,8 @@ impl App {
         let video = host.video();
         let video_changed = video.count != self.drawn_video;
         if video_changed || self.base_dirty {
-            if lib_mode {
+            // On the Player face a song has the visualizer for a picture.
+            if lib_mode || self.ui.viz_shown(&self.model) {
                 let ctx = Self::lib_ctx(&self.lib, None);
                 self.ui.draw_base_lib(&mut self.base, &self.model, &ctx);
             } else {
@@ -1622,14 +1649,19 @@ impl App {
         let changed = self.last_drawn.as_ref() != Some(&cmp);
         let progress = self.lib.scan_status.as_ref().map_or(usize::MAX, |s| s.done);
         let lib_changed = lib_mode
-            && (self.lib.lib.revision() != self.drawn_lib_rev || progress != self.lib.last_scan_progress);
+            && (self.lib.lib.revision() != self.drawn_lib_rev
+                || (progress != self.lib.last_scan_progress
+                    && (progress == usize::MAX || now - self.lib.scan_drawn_at >= SCAN_REDRAW_US)));
         if !(video_changed || ui_dirty || changed || lib_changed || self.force_draw) {
             return false;
         }
         self.force_draw = false;
         self.last_drawn = Some(cmp);
         self.drawn_lib_rev = self.lib.lib.revision();
-        self.lib.last_scan_progress = progress;
+        if progress != self.lib.last_scan_progress {
+            self.lib.last_scan_progress = progress;
+            self.lib.scan_drawn_at = now;
+        }
         let tb1 = host.clock().now_us();
         // Watching with the controls away: the picture layer is the whole frame, so skip the copy and the chrome.
         let bare = !lib_mode
@@ -1651,7 +1683,8 @@ impl App {
                 let ctx = Self::lib_ctx(&self.lib, frame);
                 self.ui.draw_overlay_lib(&mut self.fb, &self.model, &ctx);
             } else {
-                self.ui.draw_overlay(&mut self.fb, &self.model);
+                let ctx = Self::lib_ctx(&self.lib, None);
+                self.ui.draw_overlay(&mut self.fb, &self.model, Some(&ctx));
             }
         }
         let tb2 = host.clock().now_us();

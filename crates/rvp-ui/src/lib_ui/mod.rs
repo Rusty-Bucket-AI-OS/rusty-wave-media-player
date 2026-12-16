@@ -19,7 +19,10 @@ mod draw;
 mod geom;
 mod input;
 mod menus;
+mod reorder;
 pub(crate) mod rows;
+pub(crate) mod selection;
+pub use selection::SelAction;
 mod snapshot;
 pub(crate) mod tagform;
 
@@ -103,6 +106,12 @@ pub enum Scope {
     List,
     /// The queue (to save it as a playlist).
     Queue,
+    /// One item of the queue (item id), which need not be in the library.
+    QueueItem(u32),
+    /// One entry of a saved playlist (playlist, index), which may be missing from the library.
+    PlaylistEntry(u32, u32),
+    /// The multi-selected items of the list on screen, in list order (albums, artists and playlists give all their tracks).
+    Selection,
 }
 
 /// What to do with the tracks of a [`Scope`].
@@ -143,6 +152,9 @@ pub enum LibAction {
     Play(Scope, Enqueue),
     /// Append tracks to a saved playlist (id).
     AddToPlaylist(u32, Scope),
+    /// Carry out a selection-bar or selection-menu action on the multi-selected items (the playlist for Add to playlist).
+    /// The application resolves it with [`crate::Ui::selection_lib_actions`].
+    OnSelection(selection::SelAction, Option<u32>),
     /// Ask for a name, then make a new playlist from the tracks.
     NewPlaylistFrom(Scope),
     /// Ask for a name, then make a new empty playlist.
@@ -218,6 +230,29 @@ pub enum UiCommand {
     },
     /// The editor's Replace button: the app asks the host for a picture and answers with [`crate::Ui::set_tag_cover`].
     PickCover,
+    /// Queue rows were dragged (or stepped with the keyboard) to right before another item (`None`: to the end).
+    MoveQueue {
+        /// The queue items, in list order.
+        ids: Vec<u32>,
+        /// The item they go in front of.
+        before: Option<u32>,
+    },
+    /// Entries of a saved playlist were moved to right before the one at `before` (the length: to the end).
+    MovePlaylistEntries {
+        /// The playlist.
+        pl: u32,
+        /// Where the entries are now, ascending.
+        indices: Vec<usize>,
+        /// The entry they go in front of, counted before the move.
+        before: usize,
+    },
+    /// Saved playlists were moved within the list of playlists.
+    MovePlaylists {
+        /// The playlists, in list order.
+        ids: Vec<u32>,
+        /// The playlist they go in front of (`None`: to the end).
+        before: Option<u32>,
+    },
     /// The name prompt for renaming was confirmed.
     RenamePlaylist {
         /// The playlist.
@@ -272,6 +307,8 @@ pub enum LibHit {
     /// Nothing that does anything.
     #[default]
     None,
+    /// A button of the selection bar (index into the buttons as drawn last).
+    SelBar(usize),
     /// A rail entry.
     Rail(View),
     /// The button that collapses the rail to icons, or expands it.
@@ -351,7 +388,8 @@ pub(crate) enum LibDrag {
     },
     Seek,
     Volume,
-    /// A queue item or playlist entry being dragged to a new place.
+    /// A row of the queue, a playlist or the list of playlists being dragged (with the other picked ones) to the gap `to` (see
+    /// `reorder`).
     Reorder {
         from: usize,
         to: usize,
@@ -406,6 +444,8 @@ pub struct LibUi {
     pub(crate) video_sort: VideoSort,
     pub(crate) video_asc: bool,
     pub(crate) sel: Option<usize>,
+    /// The multi-select picks of the view on screen (cleared when the view changes).
+    pub(crate) multi: selection::Selection,
     pub(crate) scroll: f32,
     pub(crate) zone: Zone,
     pub(crate) rail_focus: usize,
@@ -444,6 +484,8 @@ pub struct LibUi {
     pub(crate) hero: Vec<(u8, RectF, String)>,
     /// The buttons of the empty-view message as drawn last: id, rectangle, label.
     pub(crate) msg_btns: Vec<(u8, RectF, String)>,
+    /// The selection bar's buttons as drawn last: action and rectangle (empty when nothing is picked).
+    pub(crate) sel_btns: Vec<(selection::SelAction, RectF)>,
 }
 
 impl Default for LibUi {
@@ -463,6 +505,7 @@ impl Default for LibUi {
             video_sort: VideoSort::Title,
             video_asc: true,
             sel: None,
+            multi: selection::Selection::default(),
             scroll: 0.0,
             zone: Zone::Content,
             rail_focus: 1,
@@ -491,6 +534,7 @@ impl Default for LibUi {
             visible: Vec::new(),
             hero: Vec::new(),
             msg_btns: Vec::new(),
+            sel_btns: Vec::new(),
             dim: Vec::new(),
         }
     }

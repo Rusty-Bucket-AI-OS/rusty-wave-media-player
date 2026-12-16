@@ -24,7 +24,8 @@ const NOW_ART_SIDE: u32 = 640;
 /// The About page's links.
 pub const ABOUT_BUCKET_URL: &str = "https://rustybucket.ai";
 /// Where suggestions, requests and bug reports go besides X.
-pub const ABOUT_GITHUB_ISSUES_URL: &str = "https://github.com/unicorntearsproject/rusty-media-player/issues";
+pub const ABOUT_GITHUB_ISSUES_URL: &str =
+    "https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player/issues";
 /// The About page's link to DJ Unicorn Tears on X.
 pub const ABOUT_X_URL: &str = "https://x.com/djunicorntears";
 /// The licenses of everything the app is made of (the About page's Licenses button saves this).
@@ -73,7 +74,9 @@ pub(crate) struct LibState {
     /// A file was opened from outside the library: when it is open, switch to the face that suits it.
     pub auto_mode: bool,
     pub scan_status: Option<ScanStatus>,
+    /// The scan's count of files on screen, and when it was drawn.
     pub last_scan_progress: usize,
+    pub scan_drawn_at: Timestamp,
     /// The loudness measurement was asked for (the automatic level is on), and the library revision it last looked at.
     pub analysis_on: bool,
     pub analysis_rev: u64,
@@ -108,6 +111,7 @@ impl LibState {
             auto_mode: false,
             scan_status: None,
             last_scan_progress: usize::MAX,
+            scan_drawn_at: Timestamp::MIN / 2,
             analysis_on: false,
             analysis_rev: u64::MAX,
             missing_art: Default::default(),
@@ -495,10 +499,7 @@ impl App {
     // ---- the visualizer ---------------------------------------------------------------------------------------------------------
 
     fn viz_wanted(&self) -> bool {
-        self.ui.mode() == Mode::Library
-            && self.ui.lib_state().viz_on()
-            && matches!(self.ui.lib_state().view(), View::NowPlaying | View::Visualizer)
-            && self.ui.lib_state().detail().is_none()
+        self.ui.viz_shown(&self.model)
     }
 
     fn lib_viz_tick(&mut self, now: Timestamp) {
@@ -704,7 +705,7 @@ impl App {
                 // A video starts on the Player face; a song stays where the user is.
                 self.lib.auto_mode = starts_video;
                 self.requeue();
-                self.play_item_thrown(host, pick);
+                self.play_item_thrown(host, pick, true);
                 if how == Enqueue::ShuffleNow {
                     self.ui.show_toast("Shuffling", now);
                 }
@@ -720,7 +721,7 @@ impl App {
                 if idle {
                     if let Some(f) = first {
                         self.lib.auto_mode = false;
-                        self.play_item(host, f);
+                        self.play_item(host, f, true);
                     }
                 } else if items.len() == 1 {
                     self.ui.show_toast(&format!("Playing next: {}", items[0].1), now);
@@ -738,7 +739,7 @@ impl App {
                 if idle {
                     if let Some(f) = first {
                         self.lib.auto_mode = false;
-                        self.play_item(host, f);
+                        self.play_item(host, f, true);
                     }
                 } else {
                     self.ui.show_toast(&format!("Added {} to the queue", items.len()), now);
@@ -748,6 +749,69 @@ impl App {
     }
 
     // ---- actions of the library face -------------------------------------------------------------------------------------------
+
+    /// Queue items `ids` as playlist entries. A library track is found by its id, else by what it is opened with, else by
+    /// its path or name; an item that is no library track (a file opened by hand) is kept by its path, so nothing is dropped.
+    fn queue_as_entries(&self, ids: &[u32]) -> Vec<rvp_library::PlEntry> {
+        let lib = &self.lib.lib;
+        ids.iter()
+            .filter_map(|id| self.playlist.get(*id))
+            .map(|i| {
+                let track = i
+                    .track
+                    .filter(|t| lib.track(*t).is_some() || lib.video(*t).is_some())
+                    .or_else(|| {
+                        (!i.source.is_empty())
+                            .then(|| {
+                                lib.all_tracks().iter().find(|t| t.src == i.source).map(|t| t.id).or_else(
+                                    || lib.all_videos().iter().find(|v| v.src == i.source).map(|v| v.id),
+                                )
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| lib.resolve_path(&i.source))
+                    .or_else(|| lib.resolve_path(&i.name));
+                track.and_then(|t| lib.entry_for(t)).unwrap_or_else(|| rvp_library::PlEntry {
+                    path: if i.source.is_empty() { i.name.clone() } else { i.source.clone() },
+                    title: Some(i.name.clone()),
+                    seconds: None,
+                    track: None,
+                })
+            })
+            .collect()
+    }
+
+    /// What a scope puts into a playlist: library items, and from the queue and other playlists also what is not in the library.
+    fn scope_entries(&self, scope: Scope) -> Vec<rvp_library::PlEntry> {
+        let lib = &self.lib.lib;
+        match scope {
+            Scope::Queue => self.queue_as_entries(&self.playlist.play_view()),
+            Scope::QueueItem(id) => self.queue_as_entries(&[id]),
+            Scope::Playlist(id) => lib.playlist(id).map(|p| p.entries.clone()).unwrap_or_default(),
+            Scope::PlaylistEntry(id, i) => {
+                lib.playlist(id).and_then(|p| p.entries.get(i as usize)).cloned().into_iter().collect()
+            }
+            Scope::Selection => {
+                let ctx = Self::lib_ctx(&self.lib, None);
+                let picked = self.ui.selection_scopes(&ctx);
+                picked.into_iter().flat_map(|s| self.scope_entries(s)).collect()
+            }
+            _ => self.lib_scope(scope).0.iter().filter_map(|&t| lib.entry_for(t)).collect(),
+        }
+    }
+
+    /// "3 songs", "1 video", or "4 items" of both or of what the library does not know.
+    fn count_entries(&self, entries: &[rvp_library::PlEntry]) -> String {
+        let of = |f: &dyn Fn(u32) -> bool| entries.iter().all(|e| e.track.is_some_and(f));
+        let n = entries.len();
+        if of(&|t| self.lib.lib.track(t).is_some()) {
+            crate::plural(n, "song", "songs")
+        } else if of(&|t| self.lib.lib.video(t).is_some()) {
+            crate::plural(n, "video", "videos")
+        } else {
+            crate::plural(n, "item", "items")
+        }
+    }
 
     fn lib_scope(&self, scope: Scope) -> (Vec<u32>, usize) {
         let ctx = Self::lib_ctx(&self.lib, None);
@@ -760,18 +824,18 @@ impl App {
         H::Source: 'static,
     {
         match a {
+            // The UI expands these into plain actions before they leave `handle_lib`; one arriving here has nothing left to do.
+            LibAction::OnSelection(..) => {}
             LibAction::Play(scope, how) => {
                 let (ids, start) = self.lib_scope(scope);
                 self.queue_tracks(host, &ids, how, start, now);
             }
             LibAction::AddToPlaylist(pl, scope) => {
-                let (ids, _) = self.lib_scope(scope);
-                self.lib.lib.playlist_add(pl, &ids);
+                let entries = self.scope_entries(scope);
+                let what = self.count_entries(&entries);
+                self.lib.lib.playlist_add_entries(pl, entries);
                 let name = self.lib.lib.playlist(pl).map(|p| p.name.clone()).unwrap_or_default();
-                self.ui.show_toast(
-                    &format!("Added {} to {name}", crate::plural(ids.len(), "track", "tracks")),
-                    now,
-                );
+                self.ui.show_toast(&format!("Added {what} to {name}"), now);
                 self.lib_save_playlists(host);
             }
             LibAction::EditTags(scope) => self.open_tag_form(host, scope, now),
@@ -959,13 +1023,32 @@ impl App {
         for c in self.ui.take_commands() {
             match c {
                 UiCommand::CreatePlaylist { name, from } => {
-                    let tracks = from.map(|s| self.lib_scope(s).0).unwrap_or_default();
                     let id = self.lib.lib.create_playlist(&name);
-                    if !tracks.is_empty() {
-                        self.lib.lib.playlist_add(id, &tracks);
+                    let entries = from.map(|s| self.scope_entries(s)).unwrap_or_default();
+                    let what = self.count_entries(&entries);
+                    if !entries.is_empty() {
+                        self.lib.lib.playlist_add_entries(id, entries);
                     }
-                    let shown = self.lib.lib.playlist(id).map(|p| p.name.clone()).unwrap_or(name);
-                    self.ui.show_toast(&format!("Made playlist {shown}"), now);
+                    let shown = self.lib.lib.playlist(id).map_or(name, |p| p.name.clone());
+                    let text = if from.is_some() {
+                        format!("Made playlist {shown} ({what})")
+                    } else {
+                        format!("Made playlist {shown}")
+                    };
+                    self.ui.show_toast(&text, now);
+                    self.lib_save_playlists(host);
+                }
+                UiCommand::MoveQueue { ids, before } => {
+                    if self.playlist.move_items(&ids, before) {
+                        self.requeue();
+                    }
+                }
+                UiCommand::MovePlaylistEntries { pl, indices, before } => {
+                    self.lib.lib.playlist_move_block(pl, &indices, before);
+                    self.lib_save_playlists(host);
+                }
+                UiCommand::MovePlaylists { ids, before } => {
+                    self.lib.lib.move_playlists(&ids, before);
                     self.lib_save_playlists(host);
                 }
                 UiCommand::SaveTags { target, changes, cover } => {

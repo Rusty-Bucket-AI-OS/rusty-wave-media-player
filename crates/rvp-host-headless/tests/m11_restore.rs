@@ -361,7 +361,10 @@ fn a_saved_library_plays_right_after_a_restart_on_a_host_with_path_ids() {
     let album = r2.app.library().albums().iter().find(|a| a.title == "Daybreak").unwrap().clone();
     r2.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
     r2.run(1500);
-    assert_ne!(r2.app.ui().toast_text(), Some("Those files aren't reachable right now. Scan their folder again."));
+    assert_ne!(
+        r2.app.ui().toast_text(),
+        Some("Those files aren't reachable right now. Scan their folder again.")
+    );
     assert_eq!(r2.app.playlist().len(), 10, "the whole album is queued");
     assert_eq!(r2.app.model().state, MediaState::Playing);
 }

@@ -296,7 +296,7 @@ jobs:
     name: macOS app and dmg (beta)
     needs: [gate, version]
     if: needs.gate.outputs.run == 'true'
-    runs-on: macos-14   # Apple Silicon; the x86_64 half of the universal binary is cross-compiled
+    runs-on: macos-15   # Apple Silicon; the x86_64 half of the universal binary is cross-compiled
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
@@ -416,14 +416,20 @@ jobs:
 
   publish:
     name: Publish the release
-    if: needs.gate.outputs.run == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_dry_run)
+    # Everything but the macOS beta has to be there. When GitHub has no Mac for that job, the release goes out without the dmg (the step
+    # "The macOS dmg" below tells that from a build that failed, which still stops the release).
+    if: >-
+      !cancelled() && needs.gate.outputs.run == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_dry_run)
+      && needs.version.result == 'success' && needs.linux.result == 'success' && needs.rpm.result == 'success'
+      && needs.flatpak.result == 'success' && needs.windows.result == 'success' && needs.pwa.result == 'success'
     needs: [gate, version, linux, rpm, flatpak, windows, macos, pwa]
     runs-on: ubuntu-22.04
     # The shared publish action signs in to Rusty Bucket's release site with this job's OIDC token (no long-lived secret for that), and
-    # the job has no other write access: no `environment:`, nothing but reading the repository.
+    # the job has no other write access: no `environment:`, nothing but reading the repository and this run.
     permissions:
       id-token: write
       contents: read
+      actions: read   # whether the macOS job ever got a machine
     env:
       RELEASE_KEY: E13FF843723D54068E45A3FF54BF2FA407093CEE
     steps:
@@ -437,6 +443,15 @@ jobs:
           path: target/dist/release
           merge-multiple: true
           pattern: '{linux-packages,rpm,flatpak,windows,macos,pwa}'
+      - name: The macOS dmg (it may be missing only if its job never got a machine)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if compgen -G 'target/dist/release/*.dmg' > /dev/null; then echo "MACOS=--macos" >> "$GITHUB_ENV"; exit 0; fi
+          steps=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("macOS")) | .steps | length] | add')
+          [[ "$steps" == "0" ]] || { echo "::error::the macOS job ran (${steps:-unknown} steps) but there is no dmg"; exit 1; }
+          echo "::warning::no macOS machine was available: this release has no dmg"
       - name: Import the release signing key (no key, no release)
         env:
           GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
@@ -449,11 +464,11 @@ jobs:
           ls -l target/dist/release
           v="${{ needs.version.outputs.version }}"
           cargo xtask dist checksums --sign-key "$RELEASE_KEY" --version "$v"
-          cargo xtask dist publish --target rustybucket --all --sign-key "$RELEASE_KEY" --version "$v"
+          cargo xtask dist publish --target rustybucket --windows ${MACOS:-} --flatpak --web --tarball --sign-key "$RELEASE_KEY" --version "$v"
           cargo xtask dist verify --target rustybucket --version "$v"
           ls -l target/dist/publish-rb/rusty-wave/release
       # Pinned to a commit of the shared infrastructure repository (never a branch).
-      - uses: unicorntearsproject/rba-publish-action@21a4b87624402a44782ee63b6ed84104a8568411
+      - uses: unicorntearsproject/rba-publish-action@cab8233af45ec091bb1087bcf44bc8f9b5329de3
         with:
           tag: v${{ needs.version.outputs.version }}
           release-dir: target/dist/publish-rb/rusty-wave/release

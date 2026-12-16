@@ -58,6 +58,17 @@ pub(crate) fn long_duration(us: i64) -> String {
     }
 }
 
+/// "24 songs · 1 h 32 min" for the top of a queue or a playlist: the count and the sum of the lengths that are known, with a "+" when
+/// some are not (and only the count when none is).
+pub(crate) fn count_and_time(n: usize, known_us: i64, unknown: usize, videos: bool) -> String {
+    // With videos among them they are "items".
+    let count = if videos { plural(n, "item", "items") } else { plural(n, "song", "songs") };
+    if n == 0 || (known_us <= 0 && unknown > 0) {
+        return count;
+    }
+    alloc::format!("{count} \u{b7} {}{}", long_duration(known_us), if unknown > 0 { "+" } else { "" })
+}
+
 pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     alloc::format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -171,6 +182,31 @@ impl Ui {
         }
     }
 
+    /// The cover of the song that plays, in its own shape inside `c`: the picture in the file, else the library's thumbnail `art`. False
+    /// (and nothing drawn) if it has neither.
+    pub(crate) fn draw_song_cover(
+        &mut self,
+        fb: &mut FrameBuffer,
+        ctx: &LibCtx<'_>,
+        c: RectF,
+        art: u64,
+    ) -> bool {
+        let s = self.scale;
+        if let Some(img) = ctx.now_art.filter(|i| i.w > 0 && i.h > 0) {
+            let k = (c.w / img.w as f32).min(c.h / img.h as f32);
+            let (w, h) = (img.w as f32 * k, img.h as f32 * k);
+            let dst = RectF::new(c.cx() - w * 0.5, c.cy() - h * 0.5, w, h);
+            fb.blit_scaled_rounded(dst, 18.0 * s, &img.rgba, img.w, img.h);
+            fb.stroke_rrect(dst, 18.0 * s, 1.0 * s, fade(t::white(), 0.12), 1.0);
+            return true;
+        }
+        let has = self.thumb_rgba(ctx, art).is_some();
+        if has {
+            self.draw_cover(fb, ctx, c, 18.0 * s, art, 0, 1.0);
+        }
+        has
+    }
+
     /// A video's poster frame in a 16:9 box (a placeholder with a film icon until it is made).
     fn draw_poster(
         &mut self,
@@ -264,17 +300,14 @@ impl Ui {
 
     // ---- the layers ---------------------------------------------------------------------------------------------------
 
-    /// The layer under the chrome: the night sky, or the visualizer's picture.
+    /// The layer under the chrome: the night sky, or the visualizer's picture (also for a song on the Player face).
     pub fn draw_base_lib(&mut self, fb: &mut FrameBuffer, model: &UiModel, ctx: &LibCtx<'_>) {
-        let _ = model;
-        let wants_viz =
-            matches!(self.lib.view, View::Visualizer | View::NowPlaying) && self.lib.detail.is_none();
         match ctx.viz {
-            Some(v) if wants_viz && self.lib.viz_on => {
+            Some(v) if self.viz_shown(model) => {
                 let (px, w, h) = v.picture();
                 if w > 0 && px.len() >= w * h * 4 {
                     let full = RectF::new(0.0, 0.0, fb.width as f32, fb.height as f32);
-                    if self.lib.view == View::NowPlaying {
+                    if self.lib_chrome() && self.lib.view == View::NowPlaying {
                         // Behind the cover and the text the picture is dimmed: done on the small picture, not the big screen.
                         self.lib.dim.clear();
                         for p in px.chunks_exact(4) {
@@ -301,6 +334,7 @@ impl Ui {
         self.lib.visible.clear();
         self.lib.hero.clear();
         self.lib.msg_btns.clear();
+        self.lib.sel_btns.clear();
         let l = self.lib_layout();
         let view = self.lib.view;
         let mut animated = false;
@@ -313,6 +347,7 @@ impl Ui {
             } else {
                 animated |= self.draw_body(fb, &g, model, ctx);
                 self.draw_scrollbar(fb, &g);
+                self.draw_sel_bar(fb, &g);
             }
             self.draw_header(fb, &g, model, ctx);
             if g.m.table_head.is_some() {
@@ -668,7 +703,9 @@ impl Ui {
                     )
                 }),
                 Detail::Playlist(id) => lib.playlist(id).map_or(("Playlist".into(), String::new()), |p| {
-                    (p.name.clone(), plural(p.entries.len(), "track", "tracks"))
+                    let (known, unknown) = lib.playlist_duration(p);
+                    let videos = p.entries.iter().any(|e| e.track.is_some_and(|t| lib.video(t).is_some()));
+                    (p.name.clone(), count_and_time(p.entries.len(), known, unknown, videos))
                 }),
             };
         }
@@ -712,17 +749,20 @@ impl Ui {
             ),
             View::Playlists => ("Playlists".into(), plural(lib.playlists().len(), "playlist", "playlists")),
             View::Queue => {
-                let total: i64 = model.playlist.iter().map(|e| e.duration_us).sum();
+                let total: i64 = model.playlist.iter().map(|e| e.duration_us.max(0)).sum();
+                let unknown = model.playlist.iter().filter(|e| e.duration_us <= 0).count();
                 (
                     "Queue".into(),
                     if model.playlist.is_empty() {
                         "Nothing queued".into()
                     } else {
-                        alloc::format!(
-                            "{} \u{b7} {}",
-                            plural(model.playlist.len(), "track", "tracks"),
-                            long_duration(total)
-                        )
+                        {
+                            let videos = model
+                                .playlist
+                                .iter()
+                                .any(|e| e.track.is_some_and(|t| lib.video(t).is_some()));
+                            count_and_time(model.playlist.len(), total, unknown, videos)
+                        }
                     },
                 )
             }
@@ -984,7 +1024,7 @@ impl Ui {
     fn draw_scrollbar(&mut self, fb: &mut FrameBuffer, g: &Geom) {
         let s = self.scale;
         let Some(rows) = &self.lib.rows else { return };
-        let total = rows.total;
+        let total = rows.total + self.sel_foot();
         let h = g.m.body.h;
         if total <= h + 1.0 {
             return;
@@ -1047,34 +1087,15 @@ impl Ui {
                         let screen = RectF::new(body.x + r.x, y + (r.y - row.y), r.w, r.h);
                         self.lib.visible.push((ei, screen));
                         animated |= self.draw_ent(fb, &rows, ei, screen, g, model, ctx);
+                        if self.lib.multi.contains(ei) {
+                            self.picked_overlay(fb, screen);
+                        }
                     }
                 }
             }
         }
-        // The drop line of a row being dragged to a new place.
-        if let Some(super::LibDrag::Reorder { from, to, moved: true, .. }) = self.lib.drag {
-            if let (Some(&(_, r)), Some(&(_, f))) = (
-                self.lib.visible.iter().find(|(i, _)| *i == to),
-                self.lib.visible.iter().find(|(i, _)| *i == from),
-            ) {
-                let y = if to > from { r.bottom() } else { r.y };
-                let s = self.scale;
-                fb.fill_rrect(
-                    RectF::new(r.x, y - 1.5 * s, r.w, 3.0 * s),
-                    1.5 * s,
-                    Paint::Solid(t::cyan_500()),
-                    0.95,
-                );
-                fb.fill_rrect(
-                    RectF::new(r.x - 3.0 * s, y - 4.0 * s, 8.0 * s, 8.0 * s),
-                    4.0 * s,
-                    Paint::Solid(t::cyan_500()),
-                    1.0,
-                );
-                fb.stroke_rrect(f, 10.0 * s, 1.5 * s, fade(t::cyan_500(), 0.7), 1.0);
-            }
-        }
         self.lib.rows = Some(rows);
+        self.draw_drag_rows(fb, g, model);
         animated
     }
 
@@ -1524,6 +1545,33 @@ impl Ui {
                             (hover_row, play_hot, selected, kb, ei),
                         );
                     }
+                    None if e.track.and_then(|t| lib.video(t)).is_some() => {
+                        let Some(v) = e.track.and_then(|t| lib.video(t)) else { return false };
+                        animated |= self.track_row(
+                            fb,
+                            r,
+                            g,
+                            ctx,
+                            TrackRow {
+                                num: alloc::format!("{}", idx + 1),
+                                art: 0,
+                                seed: v.id,
+                                title: v.display_title(),
+                                artist: "Video",
+                                album: &v.path,
+                                dur: v.duration_us,
+                                playing: model.now_track == Some(v.id),
+                                active: playing_state,
+                                missing: false,
+                                thumbs: true,
+                                show_artist: true,
+                                show_album: true,
+                                heart: Some(lib.is_favorite(v.id)),
+                                note: None,
+                            },
+                            (hover_row, play_hot, selected, kb, ei),
+                        );
+                    }
                     None => {
                         let name = e
                             .title
@@ -1733,6 +1781,59 @@ impl Ui {
             fb.fill_rrect(r, r.h * 0.5, Paint::Solid(fade(t::white(), 0.10)), a);
         }
         self.icon(fb, Icon::Heart, r.cx(), r.cy(), 17.0, col, a, on);
+    }
+
+    /// The selection bar: the count and the actions on the picked items, floating at the foot of the list while anything is picked.
+    fn draw_sel_bar(&mut self, fb: &mut FrameBuffer, g: &Geom) {
+        use super::selection::{SelAction, bar_actions, count_label};
+        if self.lib.multi.is_empty() {
+            return;
+        }
+        let s = self.scale;
+        let body = g.m.body;
+        let bh = 52.0 * s;
+        let bar = RectF::new(body.x + 12.0 * s, body.bottom() - bh - 12.0 * s, body.w - 24.0 * s, bh);
+        fb.fill_rrect(bar, 14.0 * s, Paint::Solid(t::ink_800()), 1.0);
+        fb.stroke_rrect(bar, 14.0 * s, 1.0 * s, t::violet_400(), 1.0);
+        let label = count_label(self.lib.multi.len());
+        self.text(fb, Face::SansBold, 14.0, bar.x + 18.0 * s, bar.cy(), &label, t::text_strong(), 1.0, 0.0);
+        let mut x = bar.x + 18.0 * s + self.text_w(Face::SansBold, 14.0, &label, 0.0) + 16.0 * s;
+        let playlists = self.lib.view == View::Playlists && self.lib.detail.is_none();
+        let btns: Vec<(SelAction, &str, Icon)> = bar_actions(self.lib.view, self.lib.detail)
+            .into_iter()
+            .map(|a| match a {
+                SelAction::Play => (a, "Play", Icon::Play),
+                SelAction::PlayNext => (a, "Play next", Icon::ListEnd),
+                SelAction::AddToQueue => (a, "Add to queue", Icon::ListPlus),
+                SelAction::AddToPlaylist => (a, "Add to playlist\u{2026}", Icon::Plus),
+                SelAction::Remove => (a, if playlists { "Delete" } else { "Remove" }, Icon::Trash2),
+                SelAction::Clear | SelAction::All | SelAction::Start => (a, "Select none", Icon::X),
+            })
+            .collect();
+        // In a narrow window the buttons are icons alone (with their tooltips), so that all of them fit.
+        let widths: Vec<f32> =
+            btns.iter().map(|b| self.text_w(Face::SansMedium, 13.0, b.1, 0.2) + 56.0 * s).collect();
+        let icons = x + widths.iter().sum::<f32>() + 8.0 * s * widths.len() as f32 > bar.right();
+        for ((a, label, icon), w) in btns.into_iter().zip(widths) {
+            let (label, w) = if icons { ("", 40.0 * s) } else { (label, w) };
+            let r = RectF::new(x, bar.cy() - 17.0 * s, w, 34.0 * s);
+            if r.right() > bar.right() - 8.0 * s {
+                break;
+            }
+            let b = PillBtn { id: 0, rect: r, label: label.into(), icon, primary: a == SelAction::Play };
+            let h = LibHit::SelBar(self.lib.sel_btns.len());
+            self.draw_pill(fb, &b, self.lib.hover == h, self.lib_pressed(h), false);
+            self.lib.sel_btns.push((a, r));
+            x += w + 8.0 * s;
+        }
+    }
+
+    /// A multi-selected entity: a violet tint and edge over the row or cover, so it reads apart from hover (a lighter row),
+    /// keyboard focus (the focus ring) and now playing (the bar at the left edge).
+    fn picked_overlay(&mut self, fb: &mut FrameBuffer, r: RectF) {
+        let s = self.scale;
+        fb.fill_rrect(r, 10.0 * s, Paint::Solid(fade(t::violet_500(), 0.18)), 1.0);
+        fb.stroke_rrect(r, 10.0 * s, 2.0 * s, t::violet_400(), 1.0);
     }
 
     fn row_background(&mut self, fb: &mut FrameBuffer, r: RectF, hover: bool, selected: bool, kb: bool) {
@@ -2080,7 +2181,7 @@ impl Ui {
         // The cover, or the picture of a video.
         let c = rects.cover;
         // A big soft shadow costs a lot to blend; with the visualizer moving behind (it dims the picture anyway) a rim will do.
-        if ctx.viz.is_some() && self.lib.viz_on {
+        if ctx.viz.is_some() && self.viz_shown(model) {
             fb.stroke_rrect(c.inflate(1.0 * s), 20.0 * s, 1.5 * s, fade(t::violet_400(), 0.35), 1.0);
         } else {
             fb.shadow_rrect(c, 20.0 * s, 18.0 * s, 44.0 * s, Rgba::new(5, 2, 15, 190), 1.0);

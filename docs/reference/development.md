@@ -48,3 +48,27 @@ cargo run --release -p rvp-host-desktop -- <files>   # the desktop app
 
 Tests run headless (Playwright headless; the desktop tests under `xvfb-run`). `cargo xtask e2e` also needs Node and Chromium (`npm install` in
 `tests/e2e` is done for you). `python3 tools/check-links.py` checks every relative link in the docs and every `docs/...` path named in code.
+
+## Measuring a library scan
+
+`tools/gen-big-library.py` writes a synthetic, seeded library (10,000 tagged songs in 1,000 albums with covers, about 5 GB), and the desktop
+host's `scan_bench` example scans it with the real app and host, drawing but without a window:
+
+```sh
+tools/gen-big-library.py /mnt/scratch/rvp-scratch/scan-lib
+mkdir -p /mnt/scratch/rvp-scratch/empty-config
+XDG_CONFIG_HOME=/mnt/scratch/rvp-scratch/empty-config nice -n 10 \
+  cargo run --release -p rvp-host-desktop --example scan_bench -- /mnt/scratch/rvp-scratch/scan-lib DATA_DIR
+```
+
+With an empty `DATA_DIR` it measures the first scan, with the same one again the rescan. The empty `XDG_CONFIG_HOME` matters: without it the
+app's first run adds your own Music and Videos folders, so the example refuses to start when it can see one.
+
+Measured 2026-12-16, average of three runs, files in the page cache:
+
+| | First scan | CPU | Longest tick | Rescan |
+| --- | --- | --- | --- | --- |
+| Before (5634ef0) | 41.1 s | 20.6 s | 931 ms | 0.19 s |
+| After | 20.5 s | 12.0 s | 53 ms | 0.20 s |
+
+Most of what is left is decoding the covers (estimate, not profiled).

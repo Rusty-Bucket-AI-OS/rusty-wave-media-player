@@ -178,6 +178,43 @@ pub struct Panel {
     pub parent_row: Option<usize>,
     /// Show a check gutter.
     pub gutter: bool,
+    /// Space above the first and below the last row.
+    pub pad: f32,
+}
+
+impl Panel {
+    /// Row `r` is on screen: a menu taller than the window scrolls, and only whole rows are drawn and react.
+    pub(crate) fn shows(&self, r: &RectF) -> bool {
+        r.y >= self.rect.y + self.pad - 0.5 && r.bottom() <= self.rect.bottom() - self.pad + 0.5
+    }
+
+    /// There are rows above and below what is shown (an arrow in the space there says so, and a click on it turns the page).
+    pub(crate) fn more(&self) -> (bool, bool) {
+        let shown = |r: Option<&RectF>| r.is_none_or(|r| self.shows(r));
+        (!shown(self.rows.first()), !shown(self.rows.last()))
+    }
+
+    /// Scroll the rows by `dy` (down is positive) as far as there are any. True if they moved.
+    fn scroll(&mut self, dy: f32) -> bool {
+        let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) else { return false };
+        let up = (self.rect.y + self.pad - first.y).max(0.0);
+        let down = (last.bottom() + self.pad - self.rect.bottom()).max(0.0);
+        let d = dy.clamp(-up, down);
+        for r in &mut self.rows {
+            r.y -= d;
+        }
+        d.abs() > 0.5
+    }
+
+    /// Scroll row `i` into view.
+    fn reveal(&mut self, i: usize) {
+        let Some(r) = self.rows.get(i).copied() else { return };
+        if r.y < self.rect.y + self.pad {
+            self.scroll(r.y - self.rect.y - self.pad);
+        } else if r.bottom() > self.rect.bottom() - self.pad {
+            self.scroll(r.bottom() + self.pad - self.rect.bottom());
+        }
+    }
 }
 
 /// The UI.
@@ -212,6 +249,8 @@ pub struct Ui {
     pub(crate) menu: Vec<Panel>,
     pub(crate) focus: Option<Btn>,
     pub(crate) toast: Option<(String, i64)>,
+    /// True while the toast up is a dismissable note (it carries a close mark; a click on it or Esc closes it).
+    pub(crate) toast_note: bool,
     pub(crate) last_click: Option<(i64, f32, f32)>,
     pub(crate) wheel_acc: f32,
     pub(crate) drag_over: bool,
@@ -222,6 +261,8 @@ pub struct Ui {
     pub(crate) dirty: bool,
     /// True once a key press has been seen; focus rings only show then.
     pub(crate) keyboard_mode: bool,
+    /// The modifier keys last reported held (see [`InputEvent::Modifiers`]).
+    pub(crate) held: rvp_host::Modifiers,
     pub(crate) win_focused: bool,
     pub(crate) media_active: bool,
     pub(crate) key_used: bool,
@@ -274,6 +315,7 @@ impl Ui {
             menu: Vec::new(),
             focus: None,
             toast: None,
+            toast_note: false,
             last_click: None,
             wheel_acc: 0.0,
             drag_over: false,
@@ -283,6 +325,7 @@ impl Ui {
             hover_seek: None,
             dirty: true,
             keyboard_mode: false,
+            held: rvp_host::Modifiers::default(),
             win_focused: true,
             media_active: false,
             key_used: false,
@@ -337,7 +380,39 @@ impl Ui {
     /// Show a short message at the top of the picture.
     pub fn show_toast(&mut self, text: &str, now_us: i64) {
         self.toast = Some((text.into(), now_us + TOAST_US));
+        self.toast_note = false;
         self.dirty = true;
+    }
+
+    /// Show a dismissable note: a toast with a close mark that times out like any other. A click on it or Esc while it is up closes it
+    /// and yields [`Action::NoteDismissed`].
+    pub fn show_note(&mut self, text: &str, now_us: i64) {
+        self.show_toast(text, now_us);
+        self.toast_note = true;
+    }
+
+    /// A click on the note or Esc while it is up: close it and report the dismissal (None if the event is not one).
+    fn note_event(&mut self, ev: &InputEvent, model: &UiModel) -> Option<Vec<Action>> {
+        if !self.toast_note || self.toast.is_none() {
+            return None;
+        }
+        let hit = match ev {
+            InputEvent::KeyDown { key: Key::Escape, .. } => true,
+            InputEvent::PointerDown { x, y, .. } => {
+                let l = self.layout(model);
+                let text = self.toast.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+                let (_, r) = self.toast_layout(&text, &l);
+                r.contains(*x, *y)
+            }
+            _ => false,
+        };
+        if !hit {
+            return None;
+        }
+        self.toast = None;
+        self.toast_note = false;
+        self.dirty = true;
+        Some(alloc::vec![Action::NoteDismissed])
     }
 
     /// The message of the toast that is up, if any (tests wait for it to go before they compare a picture).
@@ -387,6 +462,29 @@ impl Ui {
     /// The library's frame (rail, header, bar) is what is on screen: the Library face, or the Player face with nothing loaded.
     pub fn lib_chrome(&self) -> bool {
         self.lib.mode == crate::lib_ui::Mode::Library || self.lib.player_empty
+    }
+
+    /// The screen shows a song: something is open that has no picture of its own.
+    pub(crate) fn song_on(model: &UiModel) -> bool {
+        use crate::model::MediaState as S;
+        !model.has_video && matches!(model.state, S::Paused | S::Playing | S::Buffering | S::Ended)
+    }
+
+    /// The visualizer is on screen: its own view, or Now playing. There a song shows it unless the user prefers the album art; on the
+    /// Player face only a song does (a video has its picture). Off where the animation is off, as it starts with reduced motion.
+    pub fn viz_shown(&self, model: &UiModel) -> bool {
+        use crate::lib_ui::View;
+        let here = if self.lib_chrome() {
+            self.lib.detail.is_none()
+                && match self.lib.view {
+                    View::Visualizer => true,
+                    View::NowPlaying => model.has_video || !model.song_art,
+                    _ => false,
+                }
+        } else {
+            !model.song_art && Self::song_on(model)
+        };
+        here && self.lib.viz_on
     }
 
     /// The cursor the host should show.
@@ -593,7 +691,7 @@ impl Ui {
     fn hit_test(&self, x: f32, y: f32, l: &Layout, model: &UiModel) -> Target {
         for (pi, p) in self.menu.iter().enumerate().rev() {
             if p.rect.contains(x, y) {
-                for (ri, r) in p.rows.iter().enumerate() {
+                for (ri, r) in p.rows.iter().enumerate().filter(|(_, r)| p.shows(r)) {
                     if r.contains(x, y) {
                         return Target::Menu(pi, ri);
                     }
@@ -667,6 +765,7 @@ impl Ui {
         if let Some((_, until)) = &self.toast {
             if now_us >= *until {
                 self.toast = None;
+                self.toast_note = false;
                 redraw = true;
             }
         }
@@ -694,6 +793,9 @@ impl Ui {
         }
         if self.lib_chrome() {
             if self.lib_tip_tick(now_us) {
+                redraw = true;
+            }
+            if self.drag_scroll_tick(dt, model) {
                 redraw = true;
             }
             // The equaliser bars and the text caret.
@@ -770,6 +872,9 @@ impl Ui {
             return self.audio_panel_event(ev, now_us, model);
         }
         self.now = now_us;
+        if let Some(out) = self.note_event(ev, model) {
+            return out;
+        }
         let mut out = Vec::new();
         self.dirty = true;
         match ev {
@@ -794,6 +899,7 @@ impl Ui {
                 self.on_key(key, mods, *repeat, now_us, model, &mut out)
             }
             InputEvent::KeyUp { .. } | InputEvent::Paste(_) => {}
+            InputEvent::Modifiers(m) => self.held = *m,
         }
         out
     }
@@ -876,6 +982,7 @@ impl Ui {
                             self.last_scrub_emit = now_us;
                             out.push(Action::SeekFraction(f));
                         }
+                        Target::Menu(pi, usize::MAX) => self.menu_page(pi, y),
                         Target::Volume => {
                             self.drag = Some(Drag::Volume);
                             out.push(Action::SetVolume(self.volume_fraction(x, &l)));
@@ -995,6 +1102,9 @@ impl Ui {
     }
 
     fn on_wheel(&mut self, dy: f32, model: &UiModel, out: &mut Vec<Action>) {
+        if self.menu_wheel(dy) {
+            return;
+        }
         if !model.has_media() {
             return;
         }
@@ -1146,12 +1256,29 @@ impl Ui {
             rows.push(RectF::new(0.0, y, w, row_h));
             y += row_h;
         }
-        Panel { items, rect: RectF::new(0.0, 0.0, w, y + pad), rows, hover: None, parent_row: None, gutter }
+        Panel {
+            items,
+            rect: RectF::new(0.0, 0.0, w, y + pad),
+            rows,
+            hover: None,
+            parent_row: None,
+            gutter,
+            pad,
+        }
     }
 
     fn place(&self, p: &mut Panel, x: f32, y: f32) {
         let (ww, wh) = (self.w as f32, self.h as f32);
         let m = 8.0 * self.scale;
+        // Taller than the window (many playlists): as tall as fits, and it scrolls.
+        if p.rect.h > wh - 2.0 * m {
+            p.rect.h = wh - 2.0 * m;
+            let arrow = 24.0 * self.scale;
+            for r in &mut p.rows {
+                r.y += arrow - p.pad;
+            }
+            p.pad = arrow;
+        }
         let px = x.min(ww - p.rect.w - m).max(m);
         let py = y.min(wh - p.rect.h - m).max(m);
         let (dx, dy) = (px - p.rect.x, py - p.rect.y);
@@ -1225,6 +1352,35 @@ impl Ui {
         self.menu.push(child);
     }
 
+    /// A press at `y` in menu panel `i` but on no row: on one of the arrows of a long menu it turns the page.
+    pub(crate) fn menu_page(&mut self, i: usize, y: f32) {
+        let p = &self.menu[i];
+        let page = (p.rect.h - 2.0 * p.pad) * 0.8;
+        if y < p.rect.y + p.pad {
+            self.menu_scroll(i, -page);
+        } else if y > p.rect.bottom() - p.pad {
+            self.menu_scroll(i, page);
+        }
+    }
+
+    fn menu_scroll(&mut self, i: usize, dy: f32) {
+        if self.menu[i].scroll(dy) {
+            self.menu.truncate(i + 1); // a submenu hangs off a row that has moved
+            self.menu[i].hover = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The wheel with a menu open scrolls the panel under the pointer (if it is taller than the window) and nothing behind it.
+    pub(crate) fn menu_wheel(&mut self, dy: f32) -> bool {
+        let at = self.pointer;
+        let Some(i) = self.menu.iter().rposition(|p| at.is_some_and(|(x, y)| p.rect.contains(x, y))) else {
+            return !self.menu.is_empty();
+        };
+        self.menu_scroll(i, dy);
+        true
+    }
+
     pub(crate) fn menu_key(&mut self, key: &Key, out: &mut Vec<Action>) {
         let last = self.menu.len() - 1;
         let n = self.menu[last].items.len();
@@ -1269,6 +1425,11 @@ impl Ui {
                 }
             }
             _ => {}
+        }
+        if let Some(p) = self.menu.last_mut() {
+            if let Some(h) = p.hover {
+                p.reveal(h);
+            }
         }
     }
 
@@ -1317,6 +1478,32 @@ mod tests {
         ));
         out.extend(ui.handle(&InputEvent::PointerUp { x, y, button: PointerButton::Primary }, t + 2_000, m));
         out
+    }
+
+    #[test]
+    fn a_note_is_dismissed_by_a_click_on_it_or_esc_and_times_out_like_a_toast() {
+        let m = media();
+        let down = |x, y| InputEvent::PointerDown { x, y, button: PointerButton::Primary };
+        // A click on the note (its close mark sits inside it) dismisses it.
+        let mut ui = Ui::default();
+        ui.show_note("Speakers went away", 1_000);
+        let l = ui.layout(&m);
+        let (_, r) = ui.toast_layout("Speakers went away", &l);
+        assert_eq!(ui.handle(&down(r.x + r.w - 10.0, r.cy()), 2_000, &m), alloc::vec![Action::NoteDismissed]);
+        assert!(ui.toast_text().is_none());
+        // Esc dismisses it.
+        ui.show_note("Speakers went away", 3_000);
+        let esc = InputEvent::KeyDown { key: Key::Escape, mods: Modifiers::default(), repeat: false };
+        assert_eq!(ui.handle(&esc, 4_000, &m), alloc::vec![Action::NoteDismissed]);
+        // A click elsewhere does not, and a plain toast is never a note.
+        ui.show_note("Speakers went away", 5_000);
+        assert!(!ui.handle(&down(r.x - 5.0, r.y + r.h + 40.0), 6_000, &m).contains(&Action::NoteDismissed));
+        ui.show_toast("Paused", 7_000);
+        assert!(!ui.handle(&esc, 8_000, &m).contains(&Action::NoteDismissed));
+        // Not sticky: it goes when its time is up.
+        ui.show_note("Speakers went away", 10_000);
+        ui.update(10_000 + TOAST_US, &m);
+        assert!(ui.toast_text().is_none());
     }
 
     #[test]
@@ -1642,7 +1829,7 @@ mod tests {
             assert!(l.time_y < l.seek_hit.y && l.buttons.iter().all(|(_, r)| r.y > l.time_y + 8.0 * dpr));
             // Drawing never panics and every message card fits.
             let mut fb = crate::gfx::FrameBuffer::new(w, h);
-            ui.draw_overlay(&mut fb, &m);
+            ui.draw_overlay(&mut fb, &m, None);
             // With the controls hidden, a tap on the picture shows them and does not pause; the next one pauses.
             ui.controls_alpha = 0.0;
             assert_eq!(click(&mut ui, sw * 0.5, sh * 0.3, &m, 5_000_000), []);

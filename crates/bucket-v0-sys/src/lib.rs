@@ -1,4 +1,4 @@
-//! Raw bindings to Rusty Bucket's App API, module `bucket_v0` (draft v0.3).
+//! Raw bindings to Rusty Bucket's App API, module `bucket_v0`: draft v0.3, and of the later revisions the device calls of v0.19.
 //!
 //! Self-contained: no dependencies, no knowledge of any application. It holds
 //!
@@ -37,8 +37,9 @@ pub use structs::*;
 /// Name of the import module.
 pub const MODULE: &str = "bucket_v0";
 
-/// The minor revision this crate was written against (what `api_version()` returns on a host at this revision).
-pub const API_MINOR: i32 = 3;
+/// The newest minor revision this crate has calls of (what `api_version()` returns on a host at that revision): all of v0.3, and the device
+/// calls of v0.19. What v0.4 to v0.18 added is not declared here.
+pub const API_MINOR: i32 = 19;
 
 /// A pointer as the structs carry it: a `u32` offset into linear memory. On wasm32 this is the address itself.
 #[cfg(not(all(not(target_arch = "wasm32"), feature = "backend")))]

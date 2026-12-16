@@ -165,7 +165,7 @@ Default apps for mp4, m4v, mkv, webm, mka, mp3, flac, ogg, oga, opus, wav, m4a, 
 
 ## macOS (beta)
 
-`cargo xtask dist macos` (macOS only; the release workflow's `macos` job runs it on `macos-14`) builds the `rusty-wave` binary for `aarch64-apple-darwin` and `x86_64-apple-darwin` (profile `dist`),
+`cargo xtask dist macos` (macOS only; the release workflow's `macos` job runs it on `macos-15`) builds the `rusty-wave` binary for `aarch64-apple-darwin` and `x86_64-apple-darwin` (profile `dist`),
 joins them with `lipo -create`, and assembles `Rusty Wave.app`: `Contents/MacOS/rusty-wave`, `Contents/Info.plist` (from `packaging/macos/Info.plist.in`), `Contents/Resources/rusty-wave.icns` (from `packaging/icons`)
 and the licences. The dmg holds the app and a link to `/Applications` (`create-dmg` if installed, else `hdiutil create`) and is named `rusty-wave-<ver>-macos-universal.dmg`; `dist publish --macos` publishes it
 (with `.asc`, in `SHA256SUMS`, as the manifest's `macos-dmg` entry and as `rusty-wave-latest-macos-universal.dmg`).
@@ -231,9 +231,9 @@ threads fail falls back to `pkg/` and still starts offline next time). The page 
 Nothing runs on a push or a pull request, and nothing on a schedule (`dist check` fails if a workflow has a `schedule:` trigger). CI only runs on changes: the first job of
 both workflows, `gate` (`tools/ci/gate.sh`, needs `actions: read`), skips every other job when the same workflow already succeeded on this commit (manual runs) or, for a tag
 run, when that tag's release already has assets; a skipped workflow is green. The `force` input of a manual run overrides the gate. A manual run is a dry run: it builds and tests every format under the version you type and keeps the files as
-workflow artifacts. A tag run's last job (`publish`) gathers the files, signs every file (a detached `.asc`, no unsigned path: a missing key fails the first job), lays the release directory out with `dist publish --target rustybucket --all`, checks it with `dist verify --target rustybucket` and hands it to the shared `unicorntearsproject/rba-publish-action` (pinned to a commit; its role comes from the repository secret `RBA_PUBLISH_ROLE_ARN`), which publishes them to Rusty Bucket's release site with the job's OIDC token (`id-token: write`, `contents: read`, no `environment:`) and dispatches the web player's update with `RBA_WAVE_DISPATCH_TOKEN`. Jobs: gate, Linux (metadata check, Xvfb smoke tests with
+workflow artifacts. A tag run's last job (`publish`) gathers the files, signs every file (a detached `.asc`, no unsigned path: a missing key fails the first job), lays the release directory out with `dist publish --target rustybucket` (the macOS dmg goes along if it was built; only when GitHub had no Mac for its job does the release go out without it), checks it with `dist verify --target rustybucket` and hands it to the shared `unicorntearsproject/rba-publish-action` (pinned to a commit; its role comes from the repository secret `RBA_PUBLISH_ROLE_ARN`), which publishes them to Rusty Bucket's release site with the job's OIDC token (`id-token: write`, `contents: read`, no `environment:`) and dispatches the web player's update with `RBA_WAVE_DISPATCH_TOKEN`. Jobs: gate, Linux (metadata check, Xvfb smoke tests with
 `playerctl`, deb, AppImage, tarball), rpm (Fedora container, install test), Flatpak (flatpak-builder action), Windows (exe, zip, installer, silent install
-test), macOS (universal app and dmg on `macos-14`, Developer ID signing and notarization only when the Apple secrets exist, mount and `--version` smoke test), PWA (build and Playwright), publish.
+test), macOS (universal app and dmg on `macos-15`, Developer ID signing and notarization only when the Apple secrets exist, mount and `--version` smoke test), PWA (build and Playwright), publish.
 
 ## Signing
 

@@ -94,7 +94,7 @@ test("About RW is last in the rail; its link opens a new tab and the page says t
   expect(popup.url()).toMatch(/^https:\/\/rustybucket\.ai\/?$|^about:blank$/);
   await popup.close();
   // The closing line's two words open X and the GitHub issues the same way (the popup may stay blank offline: the address is what counts).
-  for (const [id, want] of [[4, /x\.com\/djunicorntears|about:blank/], [5, /github\.com\/unicorntearsproject\/rusty-media-player\/issues|about:blank/]]) {
+  for (const [id, want] of [[4, /x\.com\/djunicorntears|about:blank/], [5, /github\.com\/Rusty-Bucket-AI-OS\/rusty-wave-media-player\/issues|about:blank/]]) {
     for (let i = 0; i < 8; i++) {
       const u = await snap(page);
       const w = u.lib.hero_buttons.find((x) => x.id === id).rect;

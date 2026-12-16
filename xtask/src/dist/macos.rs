@@ -113,7 +113,7 @@ impl Ctx {
 
     pub(super) fn macos(&self) -> Result<(), String> {
         if !cfg!(target_os = "macos") {
-            return Err("`dist macos` needs macOS (lipo, codesign, hdiutil); the release workflow's `macos` job runs it on a macos-14 runner".into());
+            return Err("`dist macos` needs macOS (lipo, codesign, hdiutil); the release workflow's `macos` job runs it on a macos-15 runner".into());
         }
         let notary = std::env::var("RVP_MACOS_NOTARY_PROFILE").ok().filter(|s| !s.is_empty());
         let identity = std::env::var("RVP_MACOS_SIGN_IDENTITY").ok().filter(|s| !s.is_empty());

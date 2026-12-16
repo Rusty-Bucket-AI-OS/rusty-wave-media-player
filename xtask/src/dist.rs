@@ -830,7 +830,7 @@ impl Ctx {
         write(
             &stage.join("README.txt"),
             format!(
-                "Rusty Wave {}\r\n\r\nPlays video and music. Run rusty-wave.exe, or use Open with on a media file.\r\nrusty-wave --help lists the options.\r\nSettings and the library index are kept in %APPDATA%\\rusty-wave\\data.\r\nhttps://github.com/unicorntearsproject/rusty-media-player\r\n",
+                "Rusty Wave {}\r\n\r\nPlays video and music. Run rusty-wave.exe, or use Open with on a media file.\r\nrusty-wave --help lists the options.\r\nSettings and the library index are kept in %APPDATA%\\rusty-wave\\data.\r\nhttps://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player\r\n",
                 self.version
             )
             .as_bytes(),

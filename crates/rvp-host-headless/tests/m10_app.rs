@@ -3,7 +3,7 @@
 //! and the Player faces, runs the visualizer view (moving with the music, still when paused), makes, saves, exports and imports
 //! playlists, and comes back after a restart with its index, covers and playlists.
 use rvp_app::{App, Effect};
-use rvp_host::{HostClock, InputEvent, Key, Modifiers, RecordingNowPlaying, ScriptedLibrary};
+use rvp_host::{HostClock, InputEvent, Key, Modifiers, PointerButton, RecordingNowPlaying, ScriptedLibrary};
 use rvp_host_headless::{DefaultCodecs, FileSource, PlayOptions, UiHost, play_file, walk_listing};
 use rvp_ui::{Action, Detail, Enqueue, LibAction, MediaState, Mode, Scope, UiConfig, View};
 use std::path::{Path, PathBuf};
@@ -179,6 +179,38 @@ fn zero_run_near(audio: &[f32], at: usize, radius: usize) -> usize {
         }
     }
     best
+}
+
+/// A big scan files something on every tick. The screen follows a few times a second, not on every file, and a tick with time left
+/// goes on reading.
+#[test]
+fn a_big_scan_does_not_redraw_for_every_file() {
+    if skip() {
+        return;
+    }
+    const FILES: usize = 3000;
+    let mut listing = walk_listing("music", "music", &music());
+    let song = listing.files.iter().find(|f| f.path.ends_with(".mp3")).unwrap().clone();
+    listing.files = (0..FILES)
+        .map(|i| {
+            let mut f = song.clone();
+            f.path = format!("{:03}/{i:04}.mp3", i / 10);
+            f
+        })
+        .collect();
+    let mut r = Rig::new();
+    r.run(1000);
+    r.host.library.as_mut().unwrap().listings.push_back(listing);
+    let (drawn, t0, mut ticks) = (r.app.frames_drawn(), r.now(), 0);
+    while r.app.library().track_count() < FILES || r.app.scan_status().is_some() {
+        r.step();
+        ticks += 1;
+        assert!(ticks < 4 * FILES, "the scan did not finish");
+    }
+    let (drawn, ms) = (r.app.frames_drawn() - drawn, (r.now() - t0) / 1000);
+    // Four a second for the count and up to three for the regrouped views, and a few for the start and the end.
+    assert!(drawn as i64 <= ms * 7 / 1000 + 5, "{drawn} frames in {ms} ms ({ticks} ticks)");
+    assert!(ticks < FILES / 8, "{ticks} ticks for {FILES} files");
 }
 
 #[test]
@@ -452,6 +484,130 @@ fn a_playlist_with_a_missing_file_keeps_it_flagged() {
     let have = p.track_ids().len();
     r.act(Action::Lib(LibAction::Play(Scope::Playlist(id), Enqueue::Now)));
     assert_eq!(r.app.playlist().len(), have);
+}
+
+/// Type a name into the playlist prompt and confirm it; the newest playlist.
+fn save_queue_as(r: &mut Rig, name: &str) -> rvp_library::SavedPlaylist {
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::Queue));
+    r.act(Action::Lib(LibAction::NewPlaylistFrom(Scope::Queue)));
+    assert!(r.app.ui().lib_state().typing());
+    for c in name.chars() {
+        r.key(Key::Char(c));
+    }
+    r.key(Key::Enter);
+    r.run(50);
+    let pl = r.app.library().playlists().last().unwrap().clone();
+    assert_eq!(pl.name, name);
+    pl
+}
+
+/// "Save queue as playlist" keeps every item of the queue, in the order it plays: also items that were opened by hand (they carry no library
+/// id; the playlist used to come out empty) and, shuffled, in the shuffled order.
+#[test]
+fn saving_the_queue_as_a_playlist_keeps_every_item_in_play_order() {
+    if skip() {
+        return;
+    }
+    // A shuffled album: the playlist is the queue as shown.
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::ToggleShuffle);
+    r.run(100);
+    let shown: Vec<Option<u32>> = r.app.model().playlist.iter().map(|e| e.track).collect();
+    assert_eq!(shown.len(), album.tracks.len());
+    let pl = save_queue_as(&mut r, "Shuffled");
+    assert_eq!(pl.entries.iter().map(|e| e.track).collect::<Vec<_>>(), shown);
+    // A library song opened by hand has no library id in the queue: it is found by its name.
+    let mut r = Rig::scanned();
+    let audio =
+        music().join("Aurora Vale/Daybreak").read_dir().unwrap().map(|e| e.unwrap().path()).min().unwrap();
+    r.app.open(&mut r.host, FileSource::open(&audio.to_string_lossy()).unwrap());
+    r.run(600);
+    assert_eq!(r.app.playlist().len(), 1);
+    assert_eq!(r.app.playlist().items()[0].track, None);
+    let pl = save_queue_as(&mut r, "By hand");
+    assert_eq!(pl.entries.len(), 1, "the item is saved");
+    assert!(pl.entries[0].track.is_some(), "and matched to its library track");
+    // A file the library does not have is kept by its name, never dropped.
+    let video = fixtures_dir().join("av1_opus.webm");
+    r.app.open(&mut r.host, FileSource::open(&video.to_string_lossy()).unwrap());
+    r.run(600);
+    let n = r.app.playlist().len();
+    let pl = save_queue_as(&mut r, "With a film");
+    assert_eq!(pl.entries.len(), n);
+    assert!(pl.entries.iter().any(|e| e.track.is_none() && e.path.ends_with("av1_opus.webm")));
+}
+
+/// A queue of videos saved as a playlist: the playlist holds them (it used to be songs only and showed 0 tracks), still has them after a
+/// restart, and playing its first entry starts a video.
+#[test]
+fn a_queue_of_videos_is_saved_as_a_playlist_that_survives_a_restart_and_plays() {
+    if skip() {
+        return;
+    }
+    let dir = fixtures_dir().join("playlist-films");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["one.mp4", "two.mp4", "three.mp4"] {
+        std::fs::copy(fixtures_dir().join("h264_aac.mp4"), dir.join(name)).unwrap();
+    }
+    let list_films = |r: &mut Rig| {
+        r.host.library.as_mut().unwrap().listings.push_back(walk_listing("films", "films", &dir));
+        for _ in 0..4000 {
+            r.step();
+            let lib = r.app.library();
+            if lib.video_count() >= 3
+                && lib.all_videos().iter().all(|v| !v.src.is_empty())
+                && r.app.scan_status().is_none()
+            {
+                break;
+            }
+        }
+        r.run(200);
+        assert_eq!(r.app.library().video_count(), 3);
+    };
+    let mut r = Rig::new();
+    list_films(&mut r);
+    let ids: Vec<u32> = r.app.library().all_videos().iter().map(|v| v.id).collect();
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[0]), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[1]), Enqueue::Append)));
+    r.act(Action::Lib(LibAction::Play(Scope::Video(ids[2]), Enqueue::Append)));
+    r.run(100);
+    assert_eq!(r.app.playlist().len(), 3);
+    let pl = save_queue_as(&mut r, "Films");
+    assert_eq!(
+        pl.entries.iter().map(|e| e.track).collect::<Vec<_>>(),
+        ids.iter().map(|i| Some(*i)).collect::<Vec<_>>()
+    );
+    assert_eq!(pl.missing(), 0);
+    // A playlist saved by the earlier build held such items by their full path: those find their videos too.
+    let v0 = r.app.library().video(ids[0]).unwrap().clone();
+    assert_eq!(r.app.library().resolve_path(&dir.join(&v0.path).to_string_lossy()), Some(ids[0]));
+    // A restart on the same storage.
+    let storage = std::mem::take(&mut r.host.storage.0);
+    let mut host = UiHost::new();
+    host.library = Some(ScriptedLibrary::default());
+    host.storage.0 = storage;
+    let mut r2 = Rig::with(host);
+    r2.run(300);
+    let pl2 = r2.app.library().playlists()[0].clone();
+    assert_eq!(pl2.name, "Films");
+    assert_eq!(pl2.entries.len(), 3);
+    assert_eq!(pl2.track_ids(), ids, "the three videos are found again");
+    let (known, unknown) = r2.app.library().playlist_duration(&pl2);
+    assert!(
+        known > 3 * 5_000_000 && unknown == 0,
+        "the top counts three items and their time: {known} {unknown}"
+    );
+    list_films(&mut r2);
+    r2.act(Action::Lib(LibAction::Play(Scope::Playlist(pl2.id), Enqueue::Now)));
+    r2.run(1500);
+    assert_eq!(r2.app.playlist().len(), 3);
+    assert_eq!(r2.app.model().state, MediaState::Playing);
+    assert!(r2.app.model().has_video, "entry 1 is a video and it plays");
 }
 
 #[test]
@@ -879,4 +1035,310 @@ fn play_next_stacks_in_order_ahead_of_the_queue_and_says_what_it_did() {
         r.step();
         assert_eq!(r.app.model().playlist[1].track, Some(third), "shuffle {shuffle}");
     }
+}
+
+// ---- sorting the queue and playlists by dragging, and adding to playlists --------------------------------------------------------
+
+/// Send one input event and let the application draw.
+fn input(r: &mut Rig, ev: InputEvent) {
+    r.host.input.0.push_back(ev);
+    r.run(32);
+}
+
+/// The middle of row `i` of the list on screen, as drawn.
+fn row_at(r: &mut Rig, i: u64) -> (f32, f32) {
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    let ents = s["lib"]["ents"].as_array().unwrap();
+    let e = ents.iter().find(|e| e["i"].as_u64() == Some(i)).unwrap_or_else(|| panic!("row {i}: {ents:?}"));
+    let f = |k: &str| e["rect"][k].as_f64().unwrap() as f32;
+    (f("x") + f("w") * 0.5, f("y") + f("h") * 0.5)
+}
+
+/// The picked rows.
+fn picked(r: &mut Rig) -> Vec<u64> {
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    s["lib"]["picked"].as_array().unwrap().iter().map(|i| i.as_u64().unwrap()).collect()
+}
+
+/// Drag row `from` to just below the middle of row `to` with the mouse.
+fn drag_row(r: &mut Rig, from: u64, to: u64) {
+    let (x, y) = row_at(r, from);
+    let (_, y2) = row_at(r, to);
+    input(r, InputEvent::PointerMove { x, y });
+    input(r, InputEvent::PointerDown { x, y, button: PointerButton::Primary });
+    input(r, InputEvent::PointerMove { x, y: y2 + 6.0 });
+    input(r, InputEvent::PointerUp { x, y: y2 + 6.0, button: PointerButton::Primary });
+}
+
+/// Pick row `i` in addition to what is picked.
+fn ctrl_click(r: &mut Rig, i: u64) {
+    let (x, y) = row_at(r, i);
+    input(r, InputEvent::Modifiers(Modifiers { ctrl: true, ..Modifiers::default() }));
+    input(r, InputEvent::PointerMove { x, y });
+    input(r, InputEvent::PointerDown { x, y, button: PointerButton::Primary });
+    input(r, InputEvent::PointerUp { x, y, button: PointerButton::Primary });
+    input(r, InputEvent::Modifiers(Modifiers::default()));
+}
+
+/// Rows dragged in the queue change what Next plays, shuffled or not; what plays goes on undisturbed, and a "play next" made after the
+/// drag still lands behind the block it belongs to.
+#[test]
+fn dragging_queue_rows_changes_what_plays_next_and_not_what_plays() {
+    if skip() {
+        return;
+    }
+    for shuffle in [false, true] {
+        let mut r = Rig::scanned();
+        let album = r.album("Delta Hiss", "Feedback Loop");
+        r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+        r.run(300);
+        if shuffle {
+            r.act(Action::ToggleShuffle);
+        }
+        // Read and drag while paused: the generated songs are short.
+        r.act(Action::PlayPause);
+        r.act(Action::SetMode(Mode::Library));
+        r.act(Action::ShowView(View::Queue));
+        r.run(100);
+        let q = queue_ids(&r);
+        let at = r.app.model().position_us;
+        // One row down by two.
+        drag_row(&mut r, 1, 3);
+        assert_eq!(queue_ids(&r)[..5], [q[0], q[2], q[3], q[1], q[4]], "shuffle {shuffle}");
+        // Two picked rows, not next to each other, to the top: behind what plays.
+        ctrl_click(&mut r, 2);
+        ctrl_click(&mut r, 4);
+        drag_row(&mut r, 4, 0);
+        let want = [q[0], q[3], q[4], q[2], q[1]];
+        assert_eq!(queue_ids(&r)[..5], want, "shuffle {shuffle}");
+        assert_eq!(queue_ids(&r).len(), q.len(), "nothing is lost or doubled");
+        assert_eq!(picked(&mut r), [1, 2]);
+        assert_eq!(r.app.playlist().current_id(), Some(q[0]), "the same song is on");
+        assert_eq!(r.app.model().position_us, at, "where it was");
+        // Next walks the new order.
+        for id in &want[1..4] {
+            r.act(Action::Next);
+            r.run(100);
+            assert_eq!(r.app.playlist().current_id(), Some(*id), "shuffle {shuffle}");
+        }
+    }
+}
+
+#[test]
+fn a_play_next_after_a_drag_goes_behind_the_play_next_block() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    let other = r.album("The Midnight Owls", "Hoot & Holler");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::PlayPause);
+    for &t in &other.tracks[..2] {
+        r.act(Action::Lib(LibAction::Play(Scope::Track(t), Enqueue::Next)));
+    }
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::Queue));
+    r.run(100);
+    // Swap the two, then add a third.
+    drag_row(&mut r, 1, 2);
+    r.act(Action::Lib(LibAction::Play(Scope::Track(other.tracks[2]), Enqueue::Next)));
+    r.run(50);
+    let q: Vec<Option<u32>> = r.app.model().playlist.iter().map(|e| e.track).collect();
+    assert_eq!(q[1..4], [Some(other.tracks[1]), Some(other.tracks[0]), Some(other.tracks[2])]);
+}
+
+/// Adding to a playlist from the queue (one row, all of it, also what the library does not know), from a selection in the library, and
+/// from another playlist; and sorting the result by dragging, which is still there after a restart.
+#[test]
+fn rows_of_the_queue_selections_and_playlists_are_added_to_a_playlist() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(300);
+    r.act(Action::PlayPause);
+    let pl = save_queue_as(&mut r, "Mix").id;
+    let tracks = |r: &Rig, pl: u32| -> Vec<Option<u32>> {
+        r.app.library().playlist(pl).unwrap().entries.iter().map(|e| e.track).collect()
+    };
+    let n = album.tracks.len();
+    assert_eq!(tracks(&r, pl).len(), n);
+    // A film opened by hand: it is in the queue and not in the library.
+    let film = fixtures_dir().join("av1_opus.webm");
+    r.app.open_items(&mut r.host, &[(film.to_string_lossy().into_owned(), "av1_opus.webm".into())], true);
+    r.run(100);
+    let film_id = r.app.playlist().items().last().unwrap().id;
+    r.act(Action::Lib(LibAction::AddToPlaylist(pl, Scope::QueueItem(film_id))));
+    let last = r.app.library().playlist(pl).unwrap().entries.last().unwrap().clone();
+    assert!(last.track.is_none() && last.path.ends_with("av1_opus.webm"), "{last:?}");
+    assert_eq!(r.app.ui().toast_text(), Some("Added 1 item to Mix"));
+    // Two rows picked in Tracks.
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::Tracks));
+    r.run(100);
+    ctrl_click(&mut r, 0);
+    ctrl_click(&mut r, 2);
+    let listed = r.app.library().sorted_tracks(rvp_library::TrackSort::Title, true);
+    r.act(Action::Lib(LibAction::AddToPlaylist(pl, Scope::Selection)));
+    assert_eq!(tracks(&r, pl)[n + 1..], [Some(listed[0]), Some(listed[2])]);
+    assert_eq!(r.app.ui().toast_text(), Some("Added 2 songs to Mix"));
+    // Picked rows of the queue become a new playlist.
+    r.act(Action::ShowView(View::Queue));
+    r.run(100);
+    ctrl_click(&mut r, 1);
+    ctrl_click(&mut r, 3);
+    r.act(Action::Lib(LibAction::NewPlaylistFrom(Scope::Selection)));
+    for c in "Two".chars() {
+        r.key(Key::Char(c));
+    }
+    r.key(Key::Enter);
+    r.run(50);
+    let two = r.app.library().playlists().last().unwrap().id;
+    assert_eq!(tracks(&r, two), [Some(album.tracks[1]), Some(album.tracks[3])]);
+    // A whole playlist, with the entry that is not in the library.
+    let before = tracks(&r, pl);
+    r.act(Action::Lib(LibAction::AddToPlaylist(two, Scope::Playlist(pl))));
+    assert_eq!(tracks(&r, two)[2..], before[..]);
+    // Sort it by dragging: the first two to behind the fourth.
+    r.act(Action::ShowView(View::Playlists));
+    r.run(100);
+    r.key(Key::Down);
+    r.key(Key::Down);
+    r.key(Key::Enter);
+    assert_eq!(r.app.ui().lib_state().detail(), Some(Detail::Playlist(two)));
+    r.run(100);
+    let was = tracks(&r, two);
+    ctrl_click(&mut r, 0);
+    ctrl_click(&mut r, 1);
+    drag_row(&mut r, 0, 3);
+    let now = tracks(&r, two);
+    assert_eq!(now[..4], [was[2], was[3], was[0], was[1]]);
+    assert_eq!(now[4..], was[4..]);
+    r.run(200);
+    let mut host = UiHost::new();
+    host.library = Some(ScriptedLibrary::default());
+    host.storage.0 = std::mem::take(&mut r.host.storage.0);
+    let mut r2 = Rig::with(host);
+    r2.run(300);
+    assert_eq!(tracks(&r2, two), now, "and it is saved");
+}
+
+// ---- what Now playing shows for a song --------------------------------------------------------------------------------------------
+
+/// `viz.shown` and `viz.songs` of the snapshot.
+fn viz_state(r: &mut Rig) -> (bool, String) {
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    (s["viz"]["shown"].as_bool().unwrap(), s["viz"]["songs"].as_str().unwrap().to_string())
+}
+
+/// Open Settings and switch what Now playing shows for songs.
+fn switch_songs(r: &mut Rig) {
+    r.act(Action::ShowSettings);
+    let s: serde_json::Value = serde_json::from_str(r.app.snapshot().json()).unwrap();
+    let labels: Vec<String> = s["dialog"]["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["label"].as_str().unwrap().to_string())
+        .collect();
+    let i = labels.iter().position(|l| l.starts_with("Now Playing for songs")).expect("the setting");
+    r.act(Action::DialogButton(i as u8));
+    r.act(Action::DialogClose);
+    r.run(100);
+}
+
+/// A picture moves by itself: `n` frames apart, what is on screen differs.
+fn moves(r: &mut Rig) -> bool {
+    let a = r.surface_hash();
+    r.run(200);
+    a != r.surface_hash()
+}
+
+/// In a mixed playlist the Player face stays up when a song follows a video: the song shows the visualizer there, a video its own picture.
+#[test]
+fn a_song_on_the_player_face_shows_the_visualizer_or_its_art_and_a_video_its_picture() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned_with_motion();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.run(100);
+    r.act(Action::SetMode(Mode::Player));
+    r.run(300);
+    assert!(!r.app.model().has_video);
+    assert_eq!(viz_state(&mut r), (true, "visualizer".into()), "without being asked");
+    let frames = r.app.viz().frames();
+    assert!(moves(&mut r));
+    assert!(r.app.viz().frames() > frames);
+    // Album art: nothing is rendered for the visualizer any more, here and behind the cover in the library.
+    switch_songs(&mut r);
+    assert_eq!(viz_state(&mut r), (false, "art".into()));
+    let frames = r.app.viz().frames();
+    r.run(200);
+    r.act(Action::SetMode(Mode::Library));
+    r.act(Action::ShowView(View::NowPlaying));
+    r.run(200);
+    assert!(!viz_state(&mut r).0);
+    assert_eq!(r.app.viz().frames(), frames);
+    // The visualizer's own view is not affected.
+    r.act(Action::ShowView(View::Visualizer));
+    r.run(100);
+    assert!(viz_state(&mut r).0);
+    // Back on: the library's Now playing has it too.
+    switch_songs(&mut r);
+    r.act(Action::ShowView(View::NowPlaying));
+    r.run(100);
+    assert_eq!(viz_state(&mut r), (true, "visualizer".into()));
+    // A video on the Player face never does.
+    let film = fixtures_dir().join("h264_aac.mp4");
+    r.app.open(&mut r.host, FileSource::open(&film.to_string_lossy()).unwrap());
+    r.run(800);
+    assert!(r.app.model().has_video && r.app.ui().mode() == Mode::Player);
+    assert!(!viz_state(&mut r).0);
+}
+
+/// With album art chosen the Player face shows the song's cover; a song that has none keeps the round badge.
+#[test]
+fn album_art_on_the_player_face_is_the_cover_or_the_badge() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    switch_songs(&mut r);
+    let with_art = |r: &Rig, art: bool| {
+        let lib = r.app.library();
+        lib.all_tracks().iter().find(|t| (t.art != 0) == art).map(|t| t.id).expect("such a song")
+    };
+    let mut colors = Vec::new();
+    for art in [true, false] {
+        let id = with_art(&r, art);
+        r.act(Action::Lib(LibAction::Play(Scope::Track(id), Enqueue::Now)));
+        r.act(Action::SetMode(Mode::Player));
+        r.run(300);
+        assert!(!viz_state(&mut r).0);
+        // Off the middle, where the badge (112 px) does not reach and a cover does.
+        let fb = r.app.framebuffer();
+        let at = ((fb.height / 2 - 100) * fb.width + fb.width / 2 - 100) as usize * 4;
+        colors.push(fb.pixels[at..at + 3].iter().map(|c| *c as u32).sum::<u32>());
+    }
+    assert!(colors[0] > colors[1] + 60, "a cover, then the night sky: {colors:?}");
+}
+
+/// Reduced motion starts with the visualizer off: a song does not start it by itself.
+#[test]
+fn reduced_motion_keeps_songs_on_their_art() {
+    if skip() {
+        return;
+    }
+    let mut r = Rig::scanned();
+    let album = r.album("Delta Hiss", "Feedback Loop");
+    r.act(Action::Lib(LibAction::Play(Scope::Album(album.id), Enqueue::Now)));
+    r.act(Action::SetMode(Mode::Player));
+    r.run(300);
+    assert_eq!(viz_state(&mut r), (false, "visualizer".into()));
 }

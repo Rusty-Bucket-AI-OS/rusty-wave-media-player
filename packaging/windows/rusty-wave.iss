@@ -19,7 +19,7 @@
 #define AppExe "rusty-wave.exe"
 #define AppId "io.github.unicorntearsproject.RustyWave"
 #define AppPublisher "Rusty Wave contributors"
-#define AppURL "https://github.com/unicorntearsproject/rusty-media-player"
+#define AppURL "https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player"
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
