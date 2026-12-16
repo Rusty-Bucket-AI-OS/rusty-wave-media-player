@@ -17,6 +17,8 @@ described by their git tags.
 
 ### Fixed
 
+- The first scan of a big music folder takes about half as long and no longer freezes the window near the end (10,000
+  songs on the desktop: 41 s before, 20 s now; the longest pause went from 0.9 s to 0.05 s).
 - The Settings dialog fits a window 600 pixels high on the desktop, with every button it can have.
 - Update check: a newer release that has no file for your platform (a release without a macOS dmg, for example) is no
   longer announced, as there would be nothing to download.

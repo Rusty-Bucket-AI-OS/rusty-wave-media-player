@@ -74,6 +74,9 @@ const LIVE_REDRAW_US: Timestamp = 50_000;
 /// Granularity of the position in the library face's bar (4 Hz).
 const LIB_LIVE_REDRAW_US: Timestamp = 250_000;
 
+/// A scan's count of files is redrawn at most this often (4 Hz): a scan files something on every tick.
+const SCAN_REDRAW_US: Timestamp = 250_000;
+
 /// Something the host has to do on the app's behalf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -1646,14 +1649,19 @@ impl App {
         let changed = self.last_drawn.as_ref() != Some(&cmp);
         let progress = self.lib.scan_status.as_ref().map_or(usize::MAX, |s| s.done);
         let lib_changed = lib_mode
-            && (self.lib.lib.revision() != self.drawn_lib_rev || progress != self.lib.last_scan_progress);
+            && (self.lib.lib.revision() != self.drawn_lib_rev
+                || (progress != self.lib.last_scan_progress
+                    && (progress == usize::MAX || now - self.lib.scan_drawn_at >= SCAN_REDRAW_US)));
         if !(video_changed || ui_dirty || changed || lib_changed || self.force_draw) {
             return false;
         }
         self.force_draw = false;
         self.last_drawn = Some(cmp);
         self.drawn_lib_rev = self.lib.lib.revision();
-        self.lib.last_scan_progress = progress;
+        if progress != self.lib.last_scan_progress {
+            self.lib.last_scan_progress = progress;
+            self.lib.scan_drawn_at = now;
+        }
         let tb1 = host.clock().now_us();
         // Watching with the controls away: the picture layer is the whole frame, so skip the copy and the chrome.
         let bare = !lib_mode

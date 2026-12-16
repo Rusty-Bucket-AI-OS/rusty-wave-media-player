@@ -181,6 +181,38 @@ fn zero_run_near(audio: &[f32], at: usize, radius: usize) -> usize {
     best
 }
 
+/// A big scan files something on every tick. The screen follows a few times a second, not on every file, and a tick with time left
+/// goes on reading.
+#[test]
+fn a_big_scan_does_not_redraw_for_every_file() {
+    if skip() {
+        return;
+    }
+    const FILES: usize = 3000;
+    let mut listing = walk_listing("music", "music", &music());
+    let song = listing.files.iter().find(|f| f.path.ends_with(".mp3")).unwrap().clone();
+    listing.files = (0..FILES)
+        .map(|i| {
+            let mut f = song.clone();
+            f.path = format!("{:03}/{i:04}.mp3", i / 10);
+            f
+        })
+        .collect();
+    let mut r = Rig::new();
+    r.run(1000);
+    r.host.library.as_mut().unwrap().listings.push_back(listing);
+    let (drawn, t0, mut ticks) = (r.app.frames_drawn(), r.now(), 0);
+    while r.app.library().track_count() < FILES || r.app.scan_status().is_some() {
+        r.step();
+        ticks += 1;
+        assert!(ticks < 4 * FILES, "the scan did not finish");
+    }
+    let (drawn, ms) = (r.app.frames_drawn() - drawn, (r.now() - t0) / 1000);
+    // Four a second for the count and up to three for the regrouped views, and a few for the start and the end.
+    assert!(drawn as i64 <= ms * 7 / 1000 + 5, "{drawn} frames in {ms} ms ({ticks} ticks)");
+    assert!(ticks < FILES / 8, "{ticks} ticks for {FILES} files");
+}
+
 #[test]
 fn the_app_scans_a_folder_it_is_handed_and_persists_it() {
     if skip() {

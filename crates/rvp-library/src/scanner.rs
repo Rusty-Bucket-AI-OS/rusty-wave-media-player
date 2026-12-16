@@ -29,8 +29,12 @@ use rvp_player::exec::Executor;
 const IN_FLIGHT: usize = 4;
 /// Time one tick may spend filing results, microseconds.
 const BUDGET_US: Timestamp = 4_000;
+/// Rounds of reading and filing in one tick, for a clock too coarse to see the budget run out.
+const MAX_ROUNDS: usize = 16;
 /// The views are rebuilt this often while a scan runs, microseconds.
 const REBUILD_EVERY_US: Timestamp = 400_000;
+/// ... and at least this many times as long apart as one takes.
+const REBUILD_SHARE: Timestamp = 20;
 /// Folder pictures bigger than this are not read.
 const MAX_PICTURE: usize = 16 << 20;
 /// Time one tick may spend decoding files to measure them, microseconds (a tenth or less of a frame).
@@ -112,6 +116,8 @@ pub struct Scanner {
     root_name: String,
     reads: VecDeque<FileEntry>,
     video_reads: VecDeque<FileEntry>,
+    /// Folder pictures still to read: `(root, directory, what the host opens it with, size)`.
+    picture_reads: VecDeque<(u16, String, String, u64)>,
     video_results: Rc<RefCell<Vec<VideoResult>>>,
     posters: Option<PosterJob>,
     poster_results: Rc<RefCell<Vec<Made>>>,
@@ -124,6 +130,7 @@ pub struct Scanner {
     art_total: usize,
     art_done: usize,
     last_rebuild: Timestamp,
+    rebuild_every: Timestamp,
     dirty_view: bool,
     codecs: Option<Rc<dyn CodecFactory>>,
     analysis: Option<Analysis>,
@@ -148,6 +155,7 @@ impl Scanner {
             root_name: String::new(),
             reads: VecDeque::new(),
             video_reads: VecDeque::new(),
+            picture_reads: VecDeque::new(),
             video_results: Rc::default(),
             posters: None,
             poster_results: Rc::default(),
@@ -160,6 +168,7 @@ impl Scanner {
             art_total: 0,
             art_done: 0,
             last_rebuild: 0,
+            rebuild_every: REBUILD_EVERY_US,
             dirty_view: false,
             codecs: None,
             analysis: None,
@@ -300,102 +309,55 @@ impl Scanner {
             self.art_done = 0;
             self.phase = Phase::Tags;
             self.last_rebuild = t0;
+            self.rebuild_every = REBUILD_EVERY_US;
             self.dirty_view = true; // the removals
         }
         let mut event = ScanEvent::Quiet;
         match self.phase {
             Phase::Tags => {
-                // Start reads (opening a file is immediate in every host: the bytes are read inside the task).
-                // Reads wait while results are piling up unfiled (each may carry a cover of several MB, and filing it means decoding it).
-                let backlog = |s: &Self| s.tag_results.borrow().len() + s.video_results.borrow().len();
-                while self.alive < IN_FLIGHT && backlog(self) < IN_FLIGHT && !self.reads.is_empty() {
-                    let Some(entry) = self.reads.pop_front() else { break };
-                    match rvp_core::task::block_on(host.open(OpenRequest::Id(entry.id.clone()))) {
-                        Ok(src) => {
-                            let out = self.tag_results.clone();
-                            let root = self.root;
-                            self.exec.spawn(async move {
-                                let r = read_tags(src).await;
-                                out.borrow_mut().push((root, entry, r));
-                            });
-                            self.alive += 1;
-                        }
-                        Err(e) => self.tag_results.borrow_mut().push((self.root, entry, Err(e.into()))),
-                    }
-                }
-                while self.alive < IN_FLIGHT && backlog(self) < IN_FLIGHT && !self.video_reads.is_empty() {
-                    let Some(entry) = self.video_reads.pop_front() else { break };
-                    match rvp_core::task::block_on(host.open(OpenRequest::Id(entry.id.clone()))) {
-                        Ok(src) => {
-                            let out = self.video_results.clone();
-                            let root = self.root;
-                            self.exec.spawn(async move {
-                                let r = read_video_info(src).await;
-                                out.borrow_mut().push((root, entry, r));
-                            });
-                            self.alive += 1;
-                        }
-                        Err(e) => self.video_results.borrow_mut().push((self.root, entry, Err(e.into()))),
-                    }
-                }
-                self.alive = self.exec.poll_all();
-                // File the results, within the time budget (at least one, so progress never stalls).
-                let results = core::mem::take(&mut *self.tag_results.borrow_mut());
-                let mut rest = results.into_iter();
-                let mut first = true;
-                for (root, entry, r) in rest.by_ref() {
-                    lib.apply_tags(root, &entry, r);
-                    self.done += 1;
-                    self.dirty_view = true;
-                    if !first && host.clock().now_us() - t0 > BUDGET_US {
-                        break;
-                    }
-                    first = false;
-                }
-                self.tag_results.borrow_mut().extend(rest);
-                let vresults = core::mem::take(&mut *self.video_results.borrow_mut());
-                let mut vrest = vresults.into_iter();
-                for (root, entry, r) in vrest.by_ref() {
-                    lib.apply_video(root, &entry, r);
-                    self.done += 1;
-                    self.dirty_view = true;
-                    if host.clock().now_us() - t0 > BUDGET_US {
-                        break;
-                    }
-                }
-                self.video_results.borrow_mut().extend(vrest);
-                if self.reads.is_empty()
-                    && self.video_reads.is_empty()
-                    && self.alive == 0
-                    && self.tag_results.borrow().is_empty()
-                    && self.video_results.borrow().is_empty()
-                {
-                    // Tags are in: fetch the folder pictures some albums need.
-                    let pending = lib.pending_folder_art();
-                    self.art_total = pending.len();
-                    for (root, dir, id, _size) in pending {
-                        match rvp_core::task::block_on(host.open(OpenRequest::Id(id))) {
-                            Ok(src) => {
-                                let out = self.art_results.clone();
-                                self.exec.spawn(async move {
-                                    let bytes = read_all(src, MAX_PICTURE).await.ok();
-                                    out.borrow_mut().push((root, dir, bytes));
-                                });
-                            }
-                            Err(_) => self.art_results.borrow_mut().push((root, dir, None)),
-                        }
-                    }
+                // Round after round within the time budget: a file on a local disk is read in one poll, so one round per tick would leave
+                // most of the time between two ticks unused. A round that files nothing is waiting for the host.
+                for _ in 0..MAX_ROUNDS {
+                    self.start_reads(host);
                     self.alive = self.exec.poll_all();
-                    self.phase = Phase::Pictures;
+                    let filed = self.file_results(lib, host, t0);
+                    if self.reads.is_empty()
+                        && self.video_reads.is_empty()
+                        && self.alive == 0
+                        && self.tag_results.borrow().is_empty()
+                        && self.video_results.borrow().is_empty()
+                    {
+                        // Tags are in: fetch the folder pictures some albums need.
+                        self.picture_reads = lib.pending_folder_art().into();
+                        self.art_total = self.picture_reads.len();
+                        self.phase = Phase::Pictures;
+                        break;
+                    }
+                    if filed == 0 || host.clock().now_us() - t0 > BUDGET_US {
+                        break;
+                    }
                 }
                 event = ScanEvent::Progress;
             }
             Phase::Pictures => {
-                self.alive = self.exec.poll_all();
-                let results = core::mem::take(&mut *self.art_results.borrow_mut());
-                for (root, dir, bytes) in results {
-                    lib.set_folder_art(root, &dir, bytes.as_deref());
-                    self.art_done += 1;
+                for _ in 0..MAX_ROUNDS {
+                    self.start_pictures(host);
+                    self.alive = self.exec.poll_all();
+                    let results = core::mem::take(&mut *self.art_results.borrow_mut());
+                    let mut rest = results.into_iter();
+                    let mut filed = 0;
+                    for (root, dir, bytes) in rest.by_ref() {
+                        lib.set_folder_art(root, &dir, bytes.as_deref());
+                        self.art_done += 1;
+                        filed += 1;
+                        if host.clock().now_us() - t0 > BUDGET_US {
+                            break;
+                        }
+                    }
+                    self.art_results.borrow_mut().extend(rest);
+                    if filed == 0 || host.clock().now_us() - t0 > BUDGET_US {
+                        break;
+                    }
                 }
                 if self.alive == 0 && self.art_done >= self.art_total && self.art_results.borrow().is_empty()
                 {
@@ -407,13 +369,106 @@ impl Scanner {
             }
             Phase::Idle => {}
         }
-        if self.dirty_view && host.clock().now_us() - self.last_rebuild >= REBUILD_EVERY_US {
+        let t1 = host.clock().now_us();
+        if self.dirty_view && t1 - self.last_rebuild >= self.rebuild_every {
             lib.rebuild();
             self.last_rebuild = host.clock().now_us();
+            // A big library takes a while to regroup: then less often.
+            self.rebuild_every = REBUILD_EVERY_US.max((self.last_rebuild - t1) * REBUILD_SHARE);
             self.dirty_view = false;
             event = ScanEvent::Progress;
         }
         event
+    }
+
+    /// Start reads up to the limit (opening a file is immediate in every host: the bytes are read inside the task). They wait while results
+    /// are piling up unfiled: each may carry a cover of several MB, and filing it means decoding it.
+    fn start_reads<H>(&mut self, host: &mut H)
+    where
+        H: Host,
+        H::Source: 'static,
+    {
+        let backlog = |s: &Self| s.tag_results.borrow().len() + s.video_results.borrow().len();
+        while self.alive < IN_FLIGHT && backlog(self) < IN_FLIGHT {
+            let Some(entry) = self.reads.pop_front() else { break };
+            match rvp_core::task::block_on(host.open(OpenRequest::Id(entry.id.clone()))) {
+                Ok(src) => {
+                    let out = self.tag_results.clone();
+                    let root = self.root;
+                    self.exec.spawn(async move {
+                        let r = read_tags(src).await;
+                        out.borrow_mut().push((root, entry, r));
+                    });
+                    self.alive += 1;
+                }
+                Err(e) => self.tag_results.borrow_mut().push((self.root, entry, Err(e.into()))),
+            }
+        }
+        while self.alive < IN_FLIGHT && backlog(self) < IN_FLIGHT {
+            let Some(entry) = self.video_reads.pop_front() else { break };
+            match rvp_core::task::block_on(host.open(OpenRequest::Id(entry.id.clone()))) {
+                Ok(src) => {
+                    let out = self.video_results.clone();
+                    let root = self.root;
+                    self.exec.spawn(async move {
+                        let r = read_video_info(src).await;
+                        out.borrow_mut().push((root, entry, r));
+                    });
+                    self.alive += 1;
+                }
+                Err(e) => self.video_results.borrow_mut().push((self.root, entry, Err(e.into()))),
+            }
+        }
+    }
+
+    /// Start reading folder pictures, with the same limits.
+    fn start_pictures<H>(&mut self, host: &mut H)
+    where
+        H: Host,
+        H::Source: 'static,
+    {
+        while self.alive < IN_FLIGHT && self.art_results.borrow().len() < IN_FLIGHT {
+            let Some((root, dir, id, _size)) = self.picture_reads.pop_front() else { break };
+            match rvp_core::task::block_on(host.open(OpenRequest::Id(id))) {
+                Ok(src) => {
+                    let out = self.art_results.clone();
+                    self.exec.spawn(async move {
+                        let bytes = read_all(src, MAX_PICTURE).await.ok();
+                        out.borrow_mut().push((root, dir, bytes));
+                    });
+                    self.alive += 1;
+                }
+                Err(_) => self.art_results.borrow_mut().push((root, dir, None)),
+            }
+        }
+    }
+
+    /// File what was read, until the time budget that began at `t0` is used up (at least one, so progress never stalls). Returns how many.
+    fn file_results<H: Host>(&mut self, lib: &mut Library, host: &mut H, t0: Timestamp) -> usize {
+        let mut filed = 0;
+        let results = core::mem::take(&mut *self.tag_results.borrow_mut());
+        let mut rest = results.into_iter();
+        for (root, entry, r) in rest.by_ref() {
+            lib.apply_tags(root, &entry, r);
+            filed += 1;
+            if host.clock().now_us() - t0 > BUDGET_US {
+                break;
+            }
+        }
+        self.tag_results.borrow_mut().extend(rest);
+        let results = core::mem::take(&mut *self.video_results.borrow_mut());
+        let mut rest = results.into_iter();
+        for (root, entry, r) in rest.by_ref() {
+            lib.apply_video(root, &entry, r);
+            filed += 1;
+            if host.clock().now_us() - t0 > BUDGET_US {
+                break;
+            }
+        }
+        self.video_results.borrow_mut().extend(rest);
+        self.done += filed;
+        self.dirty_view |= filed > 0;
+        filed
     }
 
     /// One step of the poster job: start the next video when none is being decoded, give the decoding a few milliseconds, file what

@@ -271,6 +271,50 @@ fn copy_library() -> PathBuf {
     dst
 }
 
+/// Folder pictures are decoded a few per tick: a library full of them does not hold up the app at the end of the scan.
+#[test]
+fn many_folder_pictures_are_filed_over_several_ticks() {
+    if skip() {
+        return;
+    }
+    const FOLDERS: usize = 200;
+    let dir = library_dir().join("music");
+    let mut seen = Library::new();
+    scan(&mut seen, &dir);
+    let mut listing = walk_listing("music", "music", &dir);
+    let bare = seen.all_tracks().iter().find(|t| !t.art_embedded).expect("a track without a picture");
+    let song = listing.files.iter().find(|f| f.path == bare.path).unwrap().clone();
+    let cover =
+        listing.files.iter().find(|f| f.path.ends_with("cover.jpg")).expect("a folder picture").clone();
+    listing.files = (0..FOLDERS)
+        .flat_map(|i| {
+            let (mut s, mut c) = (song.clone(), cover.clone());
+            s.path = format!("{i:03}/song.{}", bare.path.rsplit('.').next().unwrap());
+            c.path = format!("{i:03}/cover.jpg");
+            [s, c]
+        })
+        .collect();
+    let mut host = HeadlessHost::new();
+    let mut lib = Library::new();
+    let mut scanner = Scanner::new();
+    scanner.push(listing);
+    let (mut before, mut most) = (0, 0);
+    for _ in 0..10_000 {
+        let event = scanner.tick(&mut lib, &mut host);
+        let read = lib.report.folder_art_read;
+        most = most.max(read - before);
+        before = read;
+        if let ScanEvent::Finished(r) = event {
+            assert_eq!(r.folder_art_read, FOLDERS, "{r:?}");
+            assert!(most <= FOLDERS / 2, "{most} pictures in one tick");
+            assert!(lib.all_tracks().iter().all(|t| t.art != 0));
+            return;
+        }
+        host.virtual_clock().advance(1_000);
+    }
+    panic!("the scan did not finish");
+}
+
 #[test]
 fn a_rescan_reads_only_what_was_added_changed_or_deleted() {
     if skip() {
