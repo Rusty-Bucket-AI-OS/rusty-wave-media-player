@@ -74,7 +74,9 @@ pub(crate) struct LibState {
     /// A file was opened from outside the library: when it is open, switch to the face that suits it.
     pub auto_mode: bool,
     pub scan_status: Option<ScanStatus>,
+    /// The scan's count of files on screen, and when it was drawn.
     pub last_scan_progress: usize,
+    pub scan_drawn_at: Timestamp,
     /// The loudness measurement was asked for (the automatic level is on), and the library revision it last looked at.
     pub analysis_on: bool,
     pub analysis_rev: u64,
@@ -109,6 +111,7 @@ impl LibState {
             auto_mode: false,
             scan_status: None,
             last_scan_progress: usize::MAX,
+            scan_drawn_at: Timestamp::MIN / 2,
             analysis_on: false,
             analysis_rev: u64::MAX,
             missing_art: Default::default(),
