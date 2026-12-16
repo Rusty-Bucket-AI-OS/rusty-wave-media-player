@@ -50,6 +50,14 @@ cargo run --release -p rvp-host-desktop -- <files>   # the desktop app
 Tests run headless (Playwright headless; the desktop tests under `xvfb-run`). `cargo xtask e2e` also needs Node and Chromium (`npm install` in
 `tests/e2e` is done for you). `python3 tools/check-links.py` checks every relative link in the docs and every `docs/...` path named in code.
 
+`CARGO_TARGET_DIR` and worktrees: a test binary has the path of its checkout compiled in (`CARGO_MANIFEST_DIR`), and cargo reuses binaries
+between checkouts that share a target directory. After a worktree is deleted, the main checkout can so run its stale binaries, and many
+tests fail at once with "No such file or directory" or "fixture generation failed". Give a worktree its own target directory (with
+`RVP_FIXTURES` pointing at the fixtures there are), and judge a release by a run in a fresh one.
+
+The `Check` workflow (started by hand) runs the lints and tests with the toolchain the releases use, `RVP_TOOLCHAIN` in
+[`release.yml`](../../.github/workflows/release.yml). To lint as it does: `cargo +<that version> clippy --workspace --all-targets -- -D warnings`.
+
 ## Measuring a library scan
 
 `tools/gen-big-library.py` writes a synthetic, seeded library (10,000 tagged songs in 1,000 albums with covers, about 5 GB), and the desktop
