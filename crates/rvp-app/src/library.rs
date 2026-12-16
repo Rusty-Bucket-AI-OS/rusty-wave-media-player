@@ -793,6 +793,8 @@ impl App {
         H::Source: 'static,
     {
         match a {
+            // The UI expands these into plain actions before they leave `handle_lib`; one arriving here has nothing left to do.
+            LibAction::OnSelection(..) => {}
             LibAction::Play(scope, how) => {
                 let (ids, start) = self.lib_scope(scope);
                 self.queue_tracks(host, &ids, how, start, now);

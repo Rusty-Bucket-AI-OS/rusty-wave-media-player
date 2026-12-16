@@ -338,8 +338,11 @@ impl WebPlayer {
         self.dispatch(InputEvent::PointerMove { x, y });
     }
 
-    /// Pointer button pressed: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward.
-    pub fn pointer_down(&mut self, x: f32, y: f32, button: u8) {
+    /// Pointer button pressed: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward. `mods` is the modifier keys held, as bits:
+    /// 1 Shift, 2 Ctrl, 4 Alt, 8 Meta (Ctrl/Cmd+click and Shift+click pick items in the library's lists).
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: u8, mods: u8) {
+        let held = Modifiers { shift: mods & 1 != 0, ctrl: mods & 2 != 0, alt: mods & 4 != 0, logo: mods & 8 != 0 };
+        self.dispatch(InputEvent::Modifiers(held));
         self.dispatch(InputEvent::PointerDown { x, y, button: button_from(button) });
     }
 

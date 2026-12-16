@@ -312,6 +312,7 @@ impl Ui {
         self.lib.visible.clear();
         self.lib.hero.clear();
         self.lib.msg_btns.clear();
+        self.lib.sel_btns.clear();
         let l = self.lib_layout();
         let view = self.lib.view;
         let mut animated = false;
@@ -324,6 +325,7 @@ impl Ui {
             } else {
                 animated |= self.draw_body(fb, &g, model, ctx);
                 self.draw_scrollbar(fb, &g);
+                self.draw_sel_bar(fb, &g);
             }
             self.draw_header(fb, &g, model, ctx);
             if g.m.table_head.is_some() {
@@ -1063,6 +1065,9 @@ impl Ui {
                         let screen = RectF::new(body.x + r.x, y + (r.y - row.y), r.w, r.h);
                         self.lib.visible.push((ei, screen));
                         animated |= self.draw_ent(fb, &rows, ei, screen, g, model, ctx);
+                        if self.lib.multi.contains(ei) {
+                            self.picked_overlay(fb, screen);
+                        }
                     }
                 }
             }
@@ -1776,6 +1781,51 @@ impl Ui {
             fb.fill_rrect(r, r.h * 0.5, Paint::Solid(fade(t::white(), 0.10)), a);
         }
         self.icon(fb, Icon::Heart, r.cx(), r.cy(), 17.0, col, a, on);
+    }
+
+    /// The selection bar: the count and the actions on the picked items, floating at the foot of the list while anything is picked.
+    fn draw_sel_bar(&mut self, fb: &mut FrameBuffer, g: &Geom) {
+        use super::selection::{SelAction, bar_actions, count_label};
+        if self.lib.multi.is_empty() {
+            return;
+        }
+        let s = self.scale;
+        let body = g.m.body;
+        let bh = 52.0 * s;
+        let bar = RectF::new(body.x + 12.0 * s, body.bottom() - bh - 12.0 * s, body.w - 24.0 * s, bh);
+        fb.fill_rrect(bar, 14.0 * s, Paint::Solid(t::ink_800()), 1.0);
+        fb.stroke_rrect(bar, 14.0 * s, 1.0 * s, t::violet_400(), 1.0);
+        let label = count_label(self.lib.multi.len());
+        self.text(fb, Face::SansBold, 14.0, bar.x + 18.0 * s, bar.cy(), &label, t::text_strong(), 1.0, 0.0);
+        let mut x = bar.x + 18.0 * s + self.text_w(Face::SansBold, 14.0, &label, 0.0) + 16.0 * s;
+        for a in bar_actions(self.lib.view, self.lib.detail) {
+            let (label, icon) = match a {
+                SelAction::Play => ("Play", Icon::Play),
+                SelAction::PlayNext => ("Play next", Icon::ListEnd),
+                SelAction::AddToQueue => ("Add to queue", Icon::ListPlus),
+                SelAction::AddToPlaylist => ("Add to playlist\u{2026}", Icon::Plus),
+                SelAction::Remove => ("Remove", Icon::Trash2),
+                SelAction::Clear => ("Clear", Icon::X),
+            };
+            let w = self.text_w(Face::SansMedium, 13.0, label, 0.2) + 56.0 * s;
+            let r = RectF::new(x, bar.cy() - 17.0 * s, w, 34.0 * s);
+            if r.right() > bar.right() - 8.0 * s {
+                break;
+            }
+            let b = PillBtn { id: 0, rect: r, label: label.into(), icon, primary: a == SelAction::Play };
+            let h = LibHit::SelBar(self.lib.sel_btns.len());
+            self.draw_pill(fb, &b, self.lib.hover == h, self.lib_pressed(h), false);
+            self.lib.sel_btns.push((a, r));
+            x += w + 8.0 * s;
+        }
+    }
+
+    /// A multi-selected entity: a violet tint and edge over the row or cover, so it reads apart from hover (a lighter row),
+    /// keyboard focus (the focus ring) and now playing (the bar at the left edge).
+    fn picked_overlay(&mut self, fb: &mut FrameBuffer, r: RectF) {
+        let s = self.scale;
+        fb.fill_rrect(r, 10.0 * s, Paint::Solid(fade(t::violet_500(), 0.18)), 1.0);
+        fb.stroke_rrect(r, 10.0 * s, 2.0 * s, t::violet_400(), 1.0);
     }
 
     fn row_background(&mut self, fb: &mut FrameBuffer, r: RectF, hover: bool, selected: bool, kb: bool) {

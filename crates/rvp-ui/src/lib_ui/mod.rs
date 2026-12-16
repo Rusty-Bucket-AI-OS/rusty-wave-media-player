@@ -20,6 +20,10 @@ mod geom;
 mod input;
 mod menus;
 pub(crate) mod rows;
+// The selection bar and click wiring land next; until then some helpers are used only by tests.
+#[allow(dead_code)]
+pub(crate) mod selection;
+pub use selection::SelAction;
 mod snapshot;
 pub(crate) mod tagform;
 
@@ -103,6 +107,8 @@ pub enum Scope {
     List,
     /// The queue (to save it as a playlist).
     Queue,
+    /// The multi-selected items of the list on screen, in list order (albums, artists and playlists give all their tracks).
+    Selection,
 }
 
 /// What to do with the tracks of a [`Scope`].
@@ -143,6 +149,9 @@ pub enum LibAction {
     Play(Scope, Enqueue),
     /// Append tracks to a saved playlist (id).
     AddToPlaylist(u32, Scope),
+    /// Carry out a selection-bar or selection-menu action on the multi-selected items (the playlist for Add to playlist).
+    /// The application resolves it with [`crate::Ui::selection_lib_actions`].
+    OnSelection(selection::SelAction, Option<u32>),
     /// Ask for a name, then make a new playlist from the tracks.
     NewPlaylistFrom(Scope),
     /// Ask for a name, then make a new empty playlist.
@@ -272,6 +281,8 @@ pub enum LibHit {
     /// Nothing that does anything.
     #[default]
     None,
+    /// A button of the selection bar (index into the buttons as drawn last).
+    SelBar(usize),
     /// A rail entry.
     Rail(View),
     /// The button that collapses the rail to icons, or expands it.
@@ -406,6 +417,8 @@ pub struct LibUi {
     pub(crate) video_sort: VideoSort,
     pub(crate) video_asc: bool,
     pub(crate) sel: Option<usize>,
+    /// The multi-select picks of the view on screen (cleared when the view changes).
+    pub(crate) multi: selection::Selection,
     pub(crate) scroll: f32,
     pub(crate) zone: Zone,
     pub(crate) rail_focus: usize,
@@ -444,6 +457,8 @@ pub struct LibUi {
     pub(crate) hero: Vec<(u8, RectF, String)>,
     /// The buttons of the empty-view message as drawn last: id, rectangle, label.
     pub(crate) msg_btns: Vec<(u8, RectF, String)>,
+    /// The selection bar's buttons as drawn last: action and rectangle (empty when nothing is picked).
+    pub(crate) sel_btns: Vec<(selection::SelAction, RectF)>,
 }
 
 impl Default for LibUi {
@@ -463,6 +478,7 @@ impl Default for LibUi {
             video_sort: VideoSort::Title,
             video_asc: true,
             sel: None,
+            multi: selection::Selection::default(),
             scroll: 0.0,
             zone: Zone::Content,
             rail_focus: 1,
@@ -491,6 +507,7 @@ impl Default for LibUi {
             visible: Vec::new(),
             hero: Vec::new(),
             msg_btns: Vec::new(),
+            sel_btns: Vec::new(),
             dim: Vec::new(),
         }
     }

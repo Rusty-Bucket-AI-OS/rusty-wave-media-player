@@ -40,7 +40,7 @@ pub use font::{FontData, FontLoader};
 pub use gfx::{FrameBuffer, Paint, RectF};
 pub use help::{HelpGeom, HelpRow, HelpSection, help_sections};
 pub use lib_ui::{
-    CoverAction, Detail, Enqueue, LibAction, LibCtx, LibHit, LibUi, Mode, Scope, TagField, TagFormSpec,
+    CoverAction, Detail, Enqueue, LibAction, LibCtx, LibHit, LibUi, Mode, Scope, SelAction, TagField, TagFormSpec,
     TagTarget, UiCommand, View,
 };
 pub use model::{AppModel, ChapterItem, MediaState, PlaylistEntry, TrackItem, UiModel, format_time};

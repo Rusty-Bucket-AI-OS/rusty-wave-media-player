@@ -37,6 +37,49 @@ fn add_to_playlist(scope: Scope, ctx: &LibCtx<'_>) -> MenuItem {
     MenuItem::parent("Add to playlist", sub)
 }
 
+/// "New playlist…" and the saved playlists, for adding the whole multi-selection.
+pub(super) fn selection_playlists(ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    use super::selection::SelAction;
+    let on = |pl: Option<u32>| Action::Lib(LibAction::OnSelection(SelAction::AddToPlaylist, pl));
+    let mut sub = alloc::vec![item("New playlist\u{2026}", on(None))];
+    for (i, p) in ctx.lib.playlists().iter().enumerate().take(14) {
+        let mut m = item(&p.name, on(Some(p.id)));
+        m.separator = i == 0;
+        sub.push(m);
+    }
+    sub
+}
+
+/// The menu of a multi-selection: the selection bar's actions (Remove only where it applies) over every picked item.
+pub(super) fn selection_menu(ui: &Ui, ctx: &LibCtx<'_>) -> Vec<MenuItem> {
+    use super::selection::{SelAction, bar_actions, count_label};
+    let on = |a: SelAction, pl: Option<u32>| Action::Lib(LibAction::OnSelection(a, pl));
+    let mut v = alloc::vec![];
+    let mut head = MenuItem::act(&count_label(ui.lib.multi.len()), on(SelAction::Clear, None));
+    head.heading = true;
+    head.action = None;
+    v.push(head);
+    for a in bar_actions(ui.lib.view, ui.lib.detail) {
+        v.push(match a {
+            SelAction::Play => item("Play", on(a, None)),
+            SelAction::PlayNext => item("Play next", on(a, None)),
+            SelAction::AddToQueue => item("Add to queue", on(a, None)),
+            SelAction::AddToPlaylist => MenuItem::parent("Add to playlist", selection_playlists(ctx)),
+            SelAction::Remove => {
+                let mut m = item("Remove", on(a, None));
+                m.separator = true;
+                m
+            }
+            SelAction::Clear => {
+                let mut m = hinted("Clear selection", "Esc", on(a, None));
+                m.separator = true;
+                m
+            }
+        });
+    }
+    v
+}
+
 /// The heart entry for a song or video.
 fn favorite(id: u32, ctx: &LibCtx<'_>) -> MenuItem {
     let on = ctx.lib.is_favorite(id);
