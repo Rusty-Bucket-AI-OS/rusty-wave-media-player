@@ -134,6 +134,9 @@ pub mod ev {
     pub const AUDIO_ERROR: u16 = 42;
     /// `root i32` at 16 (text): files changed on disk.
     pub const LIBRARY_CHANGED: u16 = 43;
+    /// `kind u32` at 16 ([`device_kind`](crate::device_kind)): a device of that kind came or went, or the default moved (v0.19). Only
+    /// for an app that has listed the kind.
+    pub const DEVICES_CHANGED: u16 = 54;
 
     /// Flag bit 0 of `KEY_DOWN`: auto-repeat.
     pub const FLAG_REPEAT: u16 = 1;
@@ -147,6 +150,16 @@ pub mod ev {
     pub const FLAG_WHILE_RUNNING: u16 = 1;
     /// Flag bit 1 of `OPEN`: more follow (the rest of the same group).
     pub const FLAG_OPEN_MORE: u16 = 2;
+}
+
+/// The kinds of device of `device_list`, `device_choose`, `device_chosen` and `DEVICES_CHANGED` (v0.19).
+pub mod device_kind {
+    /// Microphones.
+    pub const MIC: i32 = 0;
+    /// Cameras.
+    pub const CAMERA: i32 = 1;
+    /// Sound outputs.
+    pub const OUTPUT: i32 = 2;
 }
 
 /// Keys: a Unicode scalar value for keys that type a character (Space is U+0020), or `NAMED_BASE + n`.

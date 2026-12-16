@@ -278,6 +278,7 @@ const SCENARIOS: &[(&str, Scenario)] = &[
     ("slow-volume", slow_volume),
     ("slow-fail", slow_fail),
     ("audio-device", audio_device),
+    ("output-device", output_device),
     ("window", window),
 ];
 
@@ -714,6 +715,37 @@ fn audio_device(ctx: &Ctx) -> Result<String, String> {
         "the picture stopped after the audio failed"
     );
     Ok("device change absorbed, failure survived with the picture going on".into())
+}
+
+/// Settings, "Audio output", by keyboard: a second output is chosen, unplugged while it plays, and plugged in again.
+fn output_device(ctx: &Ctx) -> Result<String, String> {
+    // Settings opens on Close, the last control; "Audio output" is the fifth (three switches, "Audio settings"). On the page, Close is
+    // the last again and the second output the third row.
+    let tabs = |n: usize| "+20ms key Tab\n".repeat(n);
+    let script = format!(
+        "200ms device_plug output sim:dac \"USB DAC\"\n1s key ctrl+,\n{}+50ms screenshot {{out}}/settings.png\n+20ms key Enter\n\
+         +50ms screenshot {{out}}/page.png\n{}+20ms key Enter\n+100ms screenshot {{out}}/chosen.png\n\
+         +500ms device_unplug output sim:dac\n+100ms screenshot {{out}}/unplugged.png\n\
+         +500ms device_plug output sim:dac \"USB DAC\"\n+100ms screenshot {{out}}/back.png\n+500ms terminate 2000\n",
+        tabs(5),
+        tabs(3),
+    );
+    let mut j = base("output-device", &script);
+    j.files = vec![ctx.fixture("h264_aac.mp4")?];
+    let r = ctx.run(&j)?;
+    let chosen = r.trace_with("output.choose");
+    ensure!(chosen == ["output.choose id=\"sim:dac\" result=0"], "the device was not chosen: {chosen:?}");
+    ensure!(r.trace_with("audio.open").len() == 1, "the stream was opened again");
+    let shot = |n: &str| r.shot(n);
+    ensure!(
+        !same_file(&shot("chosen.png"), &shot("unplugged.png"))?,
+        "the page did not follow the unplugged device"
+    );
+    ensure!(
+        !same_file(&shot("unplugged.png"), &shot("back.png"))?,
+        "the page did not follow the returned device"
+    );
+    Ok("chosen, unplugged and back, on one stream".into())
 }
 
 /// The canvas: resize, scale, fullscreen and hidden windows (`canvas_present` is strict and says `-BUSY` for a stale size).

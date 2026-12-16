@@ -1,4 +1,4 @@
-//! Rusty Bucket host adapter: Rusty Wave's host traits (`rvp-host`) on top of the App API (`bucket_v0`, draft v0.3), through the
+//! Rusty Bucket host adapter: Rusty Wave's host traits (`rvp-host`) on top of the App API (`bucket_v0`, draft v0.3 and the device calls of v0.19), through the
 //! raw bindings of `bucket-v0-sys`.
 //!
 //! | `rvp-host` | App API |
@@ -6,6 +6,7 @@
 //! | `HostClock` | `time_now_us`; `request_wake` becomes the timeout of `events_wait` |
 //! | `Source` | `file_read_at` (non-blocking: `-BUSY` is `Pending`, `IO_READY` wakes the loop), `file_prefetch`, `file_size`, `file_name` |
 //! | `AudioSink` | `audio_open`, `audio_write`, `audio_queued`, `audio_latency_us` (or `audio_clock`), `audio_flush`, `audio_pause`, `audio_volume` |
+//! | `OutputDevices` | `device_list`, `device_choose`, `device_chosen`, `DEVICES_CHANGED` (v0.19) |
 //! | `Surface` | `canvas_info`, `canvas_present` (plan A), `canvas_fullscreen` |
 //! | `VideoSink` | plan A: the app composes the picture; `video` has the optional `video_present` accelerator |
 //! | `InputEvents` | `events_wait` |
@@ -30,6 +31,7 @@ pub mod host;
 pub mod input;
 pub mod library;
 pub mod media;
+pub mod outputs;
 pub mod player;
 pub mod shared;
 pub mod source;

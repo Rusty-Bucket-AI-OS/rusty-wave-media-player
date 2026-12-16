@@ -360,6 +360,12 @@ pub struct State {
     pub audio_capacity_secs: u32,
     /// Streams the app closed.
     pub audio_closed: Vec<i32>,
+    /// The sound outputs plugged in, `(id, name)`; the first is the system's default. Change them with [`State::plug_output`] and
+    /// [`State::unplug_output`].
+    pub outputs: Vec<(String, String)>,
+    /// The app's choice (empty: it follows the default), kept while the device is gone.
+    pub output_chosen: String,
+    outputs_listed: bool,
     /// `now_playing_metadata` calls, decoded.
     pub metadata: Vec<MetaRec>,
     /// `now_playing_playback` calls.
@@ -490,6 +496,9 @@ impl State {
             audio_device_rate: 48_000,
             audio_capacity_secs: 1,
             audio_closed: Vec::new(),
+            outputs: vec![("hda".into(), "Speakers".into())],
+            output_chosen: String::new(),
+            outputs_listed: false,
             metadata: Vec::new(),
             playback: Vec::new(),
             cleared: 0,
@@ -600,6 +609,30 @@ impl State {
         }
         self.queue.extend(due.into_iter().map(|(_, q)| q));
         self.sync_audio();
+    }
+
+    /// Plug a sound output in; an app that has listed the outputs is told.
+    pub fn plug_output(&mut self, id: &str, name: &str) {
+        self.outputs.push((id.into(), name.into()));
+        self.outputs_changed();
+    }
+
+    /// Pull a sound output out.
+    pub fn unplug_output(&mut self, id: &str) {
+        self.outputs.retain(|d| d.0 != id);
+        self.outputs_changed();
+    }
+
+    fn outputs_changed(&mut self) {
+        if self.outputs_listed {
+            self.push(events::devices_changed(sys::device_kind::OUTPUT as u32));
+        }
+    }
+
+    /// The output the app's streams use: its choice while that is plugged in, else the default.
+    pub fn output_in_use(&self) -> Option<&str> {
+        let chosen = self.outputs.iter().find(|d| d.0 == self.output_chosen);
+        chosen.or(self.outputs.first()).map(|d| d.0.as_str())
     }
 
     fn sync_audio(&mut self) {
@@ -1231,6 +1264,55 @@ impl Backend for MockHost {
         }
         s.audio_closed.push(h);
         0
+    }
+
+    unsafe fn device_list(&self, kind: i32, buf: *mut u8, cap: i32) -> i32 {
+        let mut s = self.lock();
+        // Microphones and cameras need capabilities the mock's app does not ask for.
+        if s.off("device_list") || kind != sys::device_kind::OUTPUT {
+            return err::UNSUPPORTED;
+        }
+        s.outputs_listed = true;
+        let used = s.output_in_use().filter(|_| !s.audio.is_empty()).map(str::to_string);
+        let mut text = String::new();
+        for (i, (id, name)) in s.outputs.iter().enumerate() {
+            let flags: Vec<&str> = [
+                ("default", i == 0),
+                ("chosen", *id == s.output_chosen),
+                ("in_use", used.as_ref() == Some(id)),
+            ]
+            .into_iter()
+            .filter_map(|(w, on)| on.then_some(w))
+            .collect();
+            let flags = if flags.is_empty() { "-".to_string() } else { flags.join(",") };
+            text.push_str(&format!("{}\t{}\t{flags}\n", escape(id), escape(name)));
+        }
+        // SAFETY: the app's buffer of `cap` bytes.
+        copy_out(unsafe { out_buf(buf, cap) }, text.as_bytes())
+    }
+    unsafe fn device_choose(&self, kind: i32, id: *const u8, len: i32) -> i32 {
+        let mut s = self.lock();
+        if s.off("device_choose") || kind != sys::device_kind::OUTPUT {
+            return err::UNSUPPORTED;
+        }
+        if len > 128 {
+            return err::TOO_LARGE;
+        }
+        // SAFETY: the app's string.
+        let Ok(id) = String::from_utf8(unsafe { bytes(id, len) }.to_vec()) else { return err::INVALID };
+        if !id.is_empty() && !s.outputs.iter().any(|d| d.0 == id) {
+            return err::NOT_FOUND;
+        }
+        s.output_chosen = id;
+        0
+    }
+    unsafe fn device_chosen(&self, kind: i32, buf: *mut u8, cap: i32) -> i32 {
+        let s = self.lock();
+        if s.off("device_chosen") || kind != sys::device_kind::OUTPUT {
+            return err::UNSUPPORTED;
+        }
+        // SAFETY: the app's buffer of `cap` bytes.
+        copy_out(unsafe { out_buf(buf, cap) }, s.output_chosen.as_bytes())
     }
 
     unsafe fn now_playing_metadata(&self, meta: *const u8) -> i32 {

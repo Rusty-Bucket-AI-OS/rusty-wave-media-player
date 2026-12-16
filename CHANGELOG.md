@@ -9,6 +9,8 @@ described by their git tags.
 
 ### Added
 
+- On Rusty Bucket, Settings, "Audio output" chooses the device Rusty Wave plays on, apart from the system's own choice.
+  If that device is unplugged, the sound goes on on the system default and returns when it is plugged in again.
 - A song on the Player screen (in a playlist of songs and videos, for example) shows the visualizer with its title
   and artist instead of a badge on a dark background. Settings, "Now Playing for songs", switches to the album art;
   a song without any keeps the badge. With reduced motion the visualizer stays off until you start it.

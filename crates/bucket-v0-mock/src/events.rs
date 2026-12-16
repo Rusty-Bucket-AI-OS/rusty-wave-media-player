@@ -158,6 +158,13 @@ pub fn audio_device_changed(stream: i32, rate: u32, channels: u32) -> Event {
     e
 }
 
+/// `DEVICES_CHANGED` for a kind of device.
+pub fn devices_changed(kind: u32) -> Event {
+    let mut e = Event::new(ev::DEVICES_CHANGED, 0, 0);
+    e.put_u32(16, kind);
+    e
+}
+
 /// `AUDIO_ERROR`.
 pub fn audio_error(stream: i32, error: i32) -> Event {
     let mut e = Event::new(ev::AUDIO_ERROR, 0, 0);

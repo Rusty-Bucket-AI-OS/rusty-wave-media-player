@@ -5,6 +5,7 @@ use crate::audio::RbAudio;
 use crate::clock::RbClock;
 use crate::library::RbLibrary;
 use crate::media::{RbNowPlaying, RbViz};
+use crate::outputs::RbOutputs;
 use crate::shared::Shared;
 use crate::source::RbSource;
 use crate::storage::RbStorage;
@@ -12,7 +13,7 @@ use crate::surface::RbSurface;
 use bucket_v0_sys::{self as sys, caps, err};
 use rvp_host::{
     FrameSink, Host, HostClock, HostError, InputEvent, InputEvents, Library, NowPlaying, OpenRequest,
-    Surface, VisualizerTap,
+    OutputDevices, Surface, VisualizerTap,
 };
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -52,6 +53,8 @@ pub struct RbHost {
     pub now_playing: RbNowPlaying,
     /// The visualizer feed.
     pub viz: RbViz,
+    /// The sound outputs (`None` on an OS older than App API v0.19).
+    pub outputs: Option<RbOutputs>,
 }
 
 impl RbHost {
@@ -73,6 +76,7 @@ impl RbHost {
             library: RbLibrary::new(),
             now_playing: RbNowPlaying::new(limits),
             viz: RbViz::new(),
+            outputs: RbOutputs::supported().then(RbOutputs::default),
             shared,
         }
     }
@@ -149,6 +153,9 @@ impl Host for RbHost {
     }
     fn library(&mut self) -> Option<&mut dyn Library> {
         self.shared.has(caps::LIBRARY).then_some(&mut self.library as &mut dyn Library)
+    }
+    fn outputs(&mut self) -> Option<&mut dyn OutputDevices> {
+        self.outputs.as_mut().map(|o| o as &mut dyn OutputDevices)
     }
     /// Every id `file_id` gives reopens the same file after a restart.
     fn stable_ids(&self) -> bool {

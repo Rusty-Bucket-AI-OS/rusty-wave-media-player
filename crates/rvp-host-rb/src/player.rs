@@ -342,6 +342,11 @@ impl RbPlayer {
             Ev::AudioDeviceChanged { stream, rate, channels } => {
                 self.host.audio.device_changed(stream, rate, channels)
             }
+            Ev::DevicesChanged { kind } => {
+                if let Some(o) = &mut self.host.outputs {
+                    o.on_changed(kind);
+                }
+            }
             Ev::AudioError { stream, error } => {
                 if self.host.audio.stream() == Some(stream) {
                     self.host.audio.fail(error);

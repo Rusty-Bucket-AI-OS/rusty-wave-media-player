@@ -17,6 +17,7 @@ pub mod library;
 pub mod media;
 pub mod mock;
 pub mod net;
+pub mod outputs;
 pub mod platform;
 pub mod services;
 pub mod types;
@@ -32,6 +33,7 @@ pub use media::{
     TransportCommand, VIZ_BANDS, VisualizerTap, VizBlock, VizSummary,
 };
 pub use net::{MAX_FETCH_BYTES, Net, ScriptedNet};
+pub use outputs::{OutputDevice, OutputDevices, ScriptedOutputs};
 pub use platform::{ScriptedPlatform, WithPlatform};
 pub use services::{
     AppServices, DefaultOutcome, DefaultPlayer, Integration, ScriptedServices, UpdateHow, UpdateState,
@@ -199,6 +201,10 @@ pub trait Host {
     }
     /// Replacing library files (editing tags), if the host can.
     fn file_writer(&mut self) -> Option<&mut dyn FileWriter> {
+        None
+    }
+    /// Choosing which device the app plays on, if the system lets an app do that.
+    fn outputs(&mut self) -> Option<&mut dyn OutputDevices> {
         None
     }
     /// Update checks and adding the app to the desktop's menus, if the host has them.
