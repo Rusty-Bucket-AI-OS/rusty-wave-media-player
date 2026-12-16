@@ -150,6 +150,10 @@ fn check_manifest(dir: &Path, version: &str, assets: &[manifest::Asset]) -> Vec<
     }
     for a in assets {
         let Ok(meta) = fs::metadata(dir.join(&a.name)) else {
+            // The macOS beta is the one file a release can go without, as long as the manifest does not offer it.
+            if a.key == "macos-dmg" && !text.contains("\"macos-dmg\"") && !text.contains(&a.name) {
+                continue;
+            }
             bad.push(format!("{MANIFEST_NAME}: {} is not in the release directory", a.name));
             continue;
         };
@@ -257,7 +261,7 @@ mod tests {
 
     #[test]
     fn the_rc9_1_names_pass_the_contract() {
-        let dir = fake_release("rc91", "1.0.0-rc9.1");
+        let dir = fake_release("rc91", "1.0.0-rc9.1", Extras::ALL);
         assert_eq!(check_files(&dir, "1.0.0-rc9.1").unwrap(), Vec::<String>::new());
         assert!(dir.join("rusty-wave_1.0.0~rc9.1_amd64.deb").is_file());
         assert!(dir.join("rusty-wave-1.0.0-0.1.rc9.1.x86_64.rpm").is_file());
@@ -285,14 +289,14 @@ mod tests {
     }
 
     /// A complete, fake release directory for `v` (contents are junk; the names, sums, manifest and zsync header are what the check reads).
-    fn fake_release(tag: &str, v: &str) -> PathBuf {
+    fn fake_release(tag: &str, v: &str, x: Extras) -> PathBuf {
         let base = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         let dir = base.join("rbcheck-tests").join(tag);
         fs::create_dir_all(&dir).unwrap();
         for e in fs::read_dir(&dir).unwrap() {
             fs::remove_file(e.unwrap().path()).unwrap();
         }
-        let assets = manifest::assets(v, Extras::ALL);
+        let assets = manifest::assets(v, x);
         let mut entries = Vec::new();
         let mut sums = String::new();
         let mut files: Vec<String> = Vec::new();
@@ -342,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_complete_release_directory_meets_the_contract() {
-        let dir = fake_release("ok", "1.0.0-rc2");
+        let dir = fake_release("ok", "1.0.0-rc2", Extras::ALL);
         assert_eq!(check_files(&dir, "1.0.0-rc2").unwrap(), Vec::<String>::new());
         // The packaging systems' own spellings of a pre-release.
         assert!(dir.join("rusty-wave_1.0.0~rc2_amd64.deb").is_file());
@@ -350,8 +354,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_macos_dmg_may_be_left_out_and_then_not_be_offered() {
+        let v = "1.0.0-rc2";
+        let dir = fake_release("no-mac", v, Extras { macos: false, ..Extras::ALL });
+        assert_eq!(check_files(&dir, v).unwrap(), Vec::<String>::new());
+        // A manifest that offers a dmg nobody built.
+        let dir = fake_release("mac-gone", v, Extras::ALL);
+        let dmg = "rusty-wave-1.0.0-rc2-macos-universal.dmg";
+        fs::remove_file(dir.join(dmg)).unwrap();
+        let bad = check_files(&dir, v).unwrap().join("\n");
+        assert!(bad.contains(&format!("{dmg} is not in the release directory")), "{bad}");
+        // Any other platform left out is still a mistake.
+        let dir = fake_release("no-windows", v, Extras { windows: false, ..Extras::ALL });
+        let bad = check_files(&dir, v).unwrap().join("\n");
+        assert!(bad.contains("x64-Setup.exe is not in the release directory"), "{bad}");
+    }
+
+    #[test]
     fn what_the_contract_forbids_is_reported() {
-        let dir = fake_release("bad", "1.0.0-rc2");
+        let dir = fake_release("bad", "1.0.0-rc2", Extras::ALL);
         let v = "1.0.0-rc2";
         // A stray file, a missing signature, a "./" in the sums, an alias file and a wrong zsync URL.
         fs::write(dir.join("index.html"), "x").unwrap();
