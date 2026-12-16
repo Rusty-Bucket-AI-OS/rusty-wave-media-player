@@ -62,7 +62,7 @@ fn suggestion_words(links: bool) -> Vec<(&'static str, Option<u8>, bool)> {
     v.push(("or", None, false));
     v.push(("GitHub", Some(SUGGEST_GITHUB), false));
     if !links {
-        v.push(("(github.com/unicorntearsproject/rusty-media-player/issues)", None, false));
+        v.push(("(github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player/issues)", None, false));
     }
     v.push(("!", None, true));
     v

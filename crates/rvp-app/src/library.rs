@@ -25,7 +25,7 @@ const NOW_ART_SIDE: u32 = 640;
 pub const ABOUT_BUCKET_URL: &str = "https://rustybucket.ai";
 /// Where suggestions, requests and bug reports go besides X.
 pub const ABOUT_GITHUB_ISSUES_URL: &str =
-    "https://github.com/unicorntearsproject/rusty-media-player/issues";
+    "https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player/issues";
 /// The About page's link to DJ Unicorn Tears on X.
 pub const ABOUT_X_URL: &str = "https://x.com/djunicorntears";
 /// The licenses of everything the app is made of (the About page's Licenses button saves this).

@@ -62,7 +62,7 @@ A fast, private media player for the desktop and the browser, with a library, a 
 
 Details: [docs/planning/v1.1-media-server.md](docs/planning/v1.1-media-server.md).
 
-Suggestions, requests & bug reports welcome via X (https://x.com/djunicorntears) or GitHub issues (https://github.com/unicorntearsproject/rusty-media-player/issues).
+Suggestions, requests & bug reports welcome via X (https://x.com/djunicorntears) or GitHub issues (https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player/issues).
 
 ## Build
 

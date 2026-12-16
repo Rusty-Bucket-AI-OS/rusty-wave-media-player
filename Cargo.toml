@@ -37,7 +37,7 @@ version = "1.0.0-rc9.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/unicorntearsproject/rusty-media-player"
+repository = "https://github.com/Rusty-Bucket-AI-OS/rusty-wave-media-player"
 publish = false
 
 [workspace.lints.rust]
