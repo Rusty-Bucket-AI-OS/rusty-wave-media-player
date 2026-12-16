@@ -28,7 +28,8 @@ rvp-codec-vp9.workspace = true
 rvp-update = { path = "../rvp-update" }
 winit = "0.30"
 softbuffer = "0.4"
-cpal = "0.18"
+# `pulseaudio` (a native client, no C library): the list of outputs and a chosen one on Linux. The system default stays on ALSA (`audio.rs`).
+cpal = { version = "0.18", features = ["pulseaudio"] }
 rfd = "0.17"
 souvlaki = { path = "../../third_party/souvlaki" }
 directories = "6"

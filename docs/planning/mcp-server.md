@@ -196,8 +196,8 @@ Done:
 - `rvp-mcp`: dual-era JSON-RPC dispatch (2026-12-03); the tool table with classes, input and output schemas, arguments checked against
   the same schema agents see, and the JSON mapping (2026-12-16). Rate limit: a token bucket per connection on `tools/call` (burst
   `RATE_BURST` 20, refill `RATE_PER_SEC` 10/s; over it, a tool result with `isError` and "rate limited").
-- `rvp-host-desktop`, feature `mcp` (off by default, Unix): the socket, the `--mcp` bridge, and all 19 tools on the running app. On the
-  desktop `list_outputs` and `choose_output` answer "unavailable" until the desktop can choose an output.
+- `rvp-host-desktop`, feature `mcp` (off by default, Unix): the socket, the `--mcp` bridge, and all 19 tools on the running app. `list_outputs`
+  and `choose_output` need a sound server; without one (or with `--no-audio`) they answer "unavailable".
 
 Tests: the protocol against a canned player (`crates/rvp-mcp/tests/protocol.rs`); every tool on the real app, each answer held to its
 output schema (`crates/rvp-host-headless/tests/mcp_app.rs`); the real app, bridge and socket on a virtual display

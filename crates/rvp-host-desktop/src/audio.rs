@@ -108,6 +108,28 @@ pub struct DesktopAudio {
     last_want: Option<AudioParams>,
     /// A reported stream error waiting for the heartbeat's verdict.
     watch: StreamWatch,
+    /// Where the person wants the sound (Linux; without it, always the system's default).
+    #[cfg(target_os = "linux")]
+    route: Option<crate::outputs::SharedRoute>,
+    /// The chosen device the stream was last opened for (`None`: the default).
+    on: Option<String>,
+}
+
+/// A device to open, and its id when it is the person's choice rather than the system's default.
+type Target = (cpal::Device, Option<String>);
+
+/// How much sound the sound server holds per callback, for a chosen device (it keeps two of these). Its own default is up to two seconds,
+/// which pausing and seeking would lag behind.
+const SERVER_PERIOD_MS: u32 = 40;
+
+/// The audio system of the system's default device. On Linux that is ALSA by name: with its `pulseaudio` feature on, `cpal` would prefer
+/// the sound server, which this app uses only for a device the person chose.
+fn default_host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(alsa) = cpal::host_from_id(cpal::HostId::Alsa) {
+        return alsa;
+    }
+    cpal::default_host()
 }
 
 /// The ring's lock, whatever happened to the thread that held it last: the ring is plain numbers, so what a panic left is still usable, and
@@ -158,6 +180,49 @@ impl DesktopAudio {
             last_device: String::new(),
             last_want: None,
             watch: StreamWatch::default(),
+            #[cfg(target_os = "linux")]
+            route: None,
+            on: None,
+        }
+    }
+
+    /// Play where `route` says from now on.
+    #[cfg(target_os = "linux")]
+    pub fn follow(&mut self, route: crate::outputs::SharedRoute) {
+        self.route = Some(route);
+    }
+
+    /// The chosen device, while there is one and it is there.
+    fn chosen_device(&self) -> Option<(String, cpal::Device)> {
+        #[cfg(target_os = "linux")]
+        return crate::outputs::lock(self.route.as_ref()?).target();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    fn target(&self) -> Result<Target, String> {
+        if let Some((id, device)) = self.chosen_device() {
+            return Ok((device, Some(id)));
+        }
+        Ok((default_host().default_output_device().ok_or("no audio output device")?, None))
+    }
+
+    /// Move what is playing when the choice changed, or its device came or went.
+    fn follow_route(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(route) = &self.route {
+            let open = matches!(self.out, Output::Device { .. });
+            let want = {
+                let mut r = crate::outputs::lock(route);
+                r.set_on(open.then(|| self.on.clone()));
+                r.target().map(|t| t.0)
+            };
+            if want != self.on && !matches!(self.out, Output::Closed) {
+                self.shared.failed.store(false, Ordering::Relaxed);
+                self.watch.reset();
+                let device = self.last_device.clone();
+                self.reopen(device, 0);
+            }
         }
     }
 
@@ -191,28 +256,33 @@ impl DesktopAudio {
     }
 
     fn try_device(&mut self, want: AudioParams, keep_ring: bool) -> Result<AudioParams, String> {
-        let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("no audio output device")?;
+        let (device, id) = self.target()?;
         let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "default".into());
         self.last_device = name.clone();
-        let default = device.default_output_config().map_err(|e| describe(&e))?;
-        // Prefer exactly what the player has (its rate and channel count), else the device's default.
-        let mut chosen: Option<(u32, u16)> = None;
-        if let Ok(configs) = device.supported_output_configs() {
-            for c in configs {
-                if c.channels() == want.channels
-                    && c.min_sample_rate() <= want.sample_rate
-                    && c.max_sample_rate() >= want.sample_rate
-                {
-                    chosen = Some((want.sample_rate, want.channels));
-                    break;
-                }
-            }
-        }
-        let (rate, channels) = chosen.unwrap_or((default.sample_rate(), default.channels()));
-        let config = StreamConfig { channels, sample_rate: rate, buffer_size: cpal::BufferSize::Default };
-        // The callback converts from f32 to whatever the device likes.
-        let format = default.sample_format();
+        self.on = id;
+        let (rate, channels, format, buffer_size) = if self.on.is_some() {
+            // The sound server converts whatever it is given.
+            let period = cpal::BufferSize::Fixed((want.sample_rate * SERVER_PERIOD_MS / 1000).max(1));
+            (want.sample_rate, want.channels, SampleFormat::F32, period)
+        } else {
+            let default = device.default_output_config().map_err(|e| describe(&e))?;
+            // Prefer exactly what the player has (its rate and channel count), else the device's default.
+            let fits = device.supported_output_configs().is_ok_and(|mut configs| {
+                configs.any(|c| {
+                    c.channels() == want.channels
+                        && c.min_sample_rate() <= want.sample_rate
+                        && c.max_sample_rate() >= want.sample_rate
+                })
+            });
+            let (rate, channels) = if fits {
+                (want.sample_rate, want.channels)
+            } else {
+                (default.sample_rate(), default.channels())
+            };
+            // The callback converts from f32 to whatever the device likes.
+            (rate, channels, default.sample_format(), cpal::BufferSize::Default)
+        };
+        let config = StreamConfig { channels, sample_rate: rate, buffer_size };
         let player_channels = want.channels.min(channels).max(1);
         self.device_channels = channels;
         if !keep_ring {
@@ -457,35 +527,8 @@ impl AudioSink for DesktopAudio {
             return;
         }
         let (attempt, device) = (*attempt, device.clone());
-        let Some(want) = self.params else { return };
-        // Follow whatever the system default is now; never another device chosen here.
-        self.out = Output::Closed;
-        match self.try_device(want, true) {
-            Ok(p) if p == want => {
-                self.shared.failed.store(false, Ordering::Relaxed);
-                self.watch.reset();
-                self.recovered = Some(self.last_device.clone());
-            }
-            other => {
-                let (reason, got) = match other {
-                    Err(e) => (e, None),
-                    Ok(p) => (
-                        format!("the output now uses {} Hz, {} channels", p.sample_rate, p.channels),
-                        Some(p),
-                    ),
-                };
-                if got.is_some() {
-                    self.out = Output::Closed; // a stream of another format cannot take the queued audio
-                }
-                let name = if self.last_device.is_empty() { device } else { self.last_device.clone() };
-                let issue = AudioIssue::from_error(&name, &reason, None);
-                self.out = Output::Failed {
-                    device: name,
-                    issue,
-                    attempt: attempt + 1,
-                    next_try: Instant::now() + Duration::from_micros(retry_delay_us(attempt + 1) as u64),
-                };
-            }
+        if self.reopen(device, attempt + 1) {
+            self.recovered = Some(self.last_device.clone());
         }
     }
 
@@ -499,9 +542,38 @@ impl AudioSink for DesktopAudio {
 }
 
 impl DesktopAudio {
-    /// Advance the silent clock (called every tick so `queued_frames` stays honest without a device).
+    /// Advance the silent clock (called every tick so `queued_frames` stays honest without a device) and follow the choice of output.
     pub fn poll(&mut self) {
         self.drain_silent();
+        self.follow_route();
+    }
+
+    /// Open the output again for what is playing, keeping what is queued; true when it plays. Otherwise it is tried again after a pause
+    /// that grows with `attempt`. It follows the person's choice, or whatever the system default is now; never another device chosen here.
+    fn reopen(&mut self, device: String, attempt: u32) -> bool {
+        let Some(want) = self.params else { return false };
+        self.out = Output::Closed;
+        let reason = match self.try_device(want, true) {
+            Ok(p) if p == want => {
+                self.shared.failed.store(false, Ordering::Relaxed);
+                self.watch.reset();
+                return true;
+            }
+            Ok(p) => {
+                self.out = Output::Closed; // a stream of another format cannot take the queued audio
+                format!("the output now uses {} Hz, {} channels", p.sample_rate, p.channels)
+            }
+            Err(e) => e,
+        };
+        let name = if self.last_device.is_empty() { device } else { self.last_device.clone() };
+        let issue = AudioIssue::from_error(&name, &reason, None);
+        self.out = Output::Failed {
+            device: name,
+            issue,
+            attempt,
+            next_try: Instant::now() + Duration::from_micros(retry_delay_us(attempt) as u64),
+        };
+        false
     }
 }
 
@@ -524,6 +596,13 @@ mod tests {
         r.push(&[1.0; 5]);
         r.clear();
         assert_eq!((r.len(), r.free()), (0, 8));
+    }
+
+    /// Only tells the two apart where a sound server runs; elsewhere `cpal` has no other choice than ALSA.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_default_output_stays_on_alsa() {
+        assert_eq!(default_host().id(), cpal::HostId::Alsa);
     }
 
     #[test]
