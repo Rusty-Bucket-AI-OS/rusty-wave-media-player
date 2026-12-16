@@ -1,6 +1,6 @@
 # rusty-video-player: Plan
 
-> Status: shipped as 1.0.0-rc9.4 (milestones M0 to M12 and the release-candidate rounds are done; the 1.0.0 final waits for tests on other
+> Status: shipped as 1.0.0-rc9.5 (milestones M0 to M12 and the release-candidate rounds are done; the 1.0.0 final waits for tests on other
 > systems). This file is the architecture and the history of how it got there: the sections up to the milestone list describe the design,
 > the "rounds" at the end record what each release added. What comes next is in [v1.1-media-server.md](v1.1-media-server.md) and the
 > README's Roadmap. Decisions live in [`CLAUDE.md`](../../CLAUDE.md). Back to the [documentation index](../README.md).
