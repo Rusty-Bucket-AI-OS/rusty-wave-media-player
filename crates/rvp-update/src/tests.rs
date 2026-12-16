@@ -186,10 +186,24 @@ fn installs_that_a_package_manager_owns_get_a_message_not_an_update() {
     let cfg = r.config("0.0.2", InstallKind::MacApp, &work);
     let Checked::Newer(Offer::Manual { url, .. }) = check(&cfg).unwrap() else { panic!() };
     assert!(url.unwrap().ends_with("x.dmg"));
-    // An AppImage whose manifest has no file for it is told to download by hand rather than failing.
-    let r2 = Release::new("check4-rel2", "0.0.3", &[("linux-deb", "x.deb", b"d")]);
-    let cfg = r2.config("0.0.2", InstallKind::AppImage(work.join("a")), &work);
-    assert!(matches!(check(&cfg).unwrap(), Checked::Newer(Offer::Manual { .. })));
+}
+
+#[test]
+fn a_release_without_a_file_for_this_platform_is_not_an_update() {
+    let work = tmp("check5");
+    let r = Release::new("check5-rel", "0.0.3", &[("linux-deb", "x.deb", b"d")]);
+    for kind in [
+        InstallKind::MacApp,
+        InstallKind::AppImage(work.join("a")),
+        InstallKind::WindowsInstaller,
+        InstallKind::WindowsPortable(work.join("p")),
+    ] {
+        let cfg = r.config("0.0.2", kind.clone(), &work);
+        assert_eq!(check(&cfg), Ok(Checked::UpToDate(cfg.current.clone())), "{kind:?}");
+    }
+    // A package manager has its own source of files, so it still hears about the release.
+    let cfg = r.config("0.0.2", InstallKind::Flatpak, &work);
+    assert!(matches!(check(&cfg), Ok(Checked::Newer(Offer::Manual { .. }))));
 }
 
 // ---- installing: AppImage --------------------------------------------------------------------------------------------------
