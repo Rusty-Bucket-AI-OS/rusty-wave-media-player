@@ -343,7 +343,7 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         .map(|s| s.to_string())
         .collect()
     };
-    // First run: U opens the panel; Space turns the crossfade on, Tab and Right make it 6 s, two Downs (past "echo out on skip") and Space turn the
+    // First run: U opens the panel; Space turns the crossfade on, Tab and Right make it 6 s, three Downs (past the video crossfade and "echo out on skip") and Space turn the
     // automatic level on, Down and Left aim it a LUFS lower, Down and Right level by album; Escape closes.
     let mut a = base(&r1);
     for (t, k) in [
@@ -351,7 +351,8 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         ("1.5", "Space"),
         ("2", "Tab"),
         ("2.5", "Right"),
-        ("2.8", "Down"), // echo out on skip
+        ("2.7", "Down"),  // crossfade video playlists
+        ("2.85", "Down"), // echo out on skip
         ("3", "Down"),
         ("3.4", "Space"),
         ("3.8", "Down"),
@@ -375,6 +376,7 @@ fn the_audio_settings_are_changed_from_the_keyboard_and_kept_for_the_next_run() 
         .expect("settings/audio in the data directory");
     assert!(
         saved.contains("crossfade=1")
+            && saved.contains("crossfade_video=0")
             && saved.contains("crossfade_secs=6")
             && saved.contains("level_mode=album"),
         "{saved}"
