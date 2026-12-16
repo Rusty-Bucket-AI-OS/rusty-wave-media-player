@@ -7,10 +7,13 @@ described by their git tags.
 
 ## [Unreleased]
 
-## [1.0.0-rc9.3] - 2026-12-16
+## [1.0.0-rc9.4] - 2026-12-16
 
-v1.0.0-rc9.2 was tagged but never published (the macOS runner was retired); rc9.3 is the same feature set plus
-the runner fix.
+v1.0.0-rc9.2 and v1.0.0-rc9.3 were tagged but never published (GitHub retired the first one's macOS runner and had
+no Mac free for the second). rc9.4 is the same feature set.
+
+**There is no macOS dmg in this release.** The macOS beta stays at 1.0.0-rc9.1. A Mac running rc9.1 may say that a
+newer version is available although there is nothing to download: choose "Skip this version".
 
 ### Added
 
