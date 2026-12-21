@@ -21,7 +21,7 @@ const CARGO_AS: &str = "/cargo";
 const RUSTUP_AS: &str = "/rustup";
 
 /// The value of [`VAR`]: the caller's flags (their two variables as given), then ours.
-fn merged(encoded: Option<&str>, plain: Option<&str>, ours: &[String]) -> String {
+pub(crate) fn merged(encoded: Option<&str>, plain: Option<&str>, ours: &[String]) -> String {
     let theirs: Vec<&str> = match encoded {
         Some(e) => e.split(SEP).filter(|f| !f.is_empty()).collect(),
         None => plain.unwrap_or_default().split_whitespace().collect(),
@@ -70,12 +70,19 @@ fn tool_home(variable: &str, folder: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The flags of a release build on this machine: the neutral folder names, then `extra` (as on a command line).
-pub fn release(extra: &str) -> Vec<String> {
-    let mut flags =
-        remap(&checkout(), &tool_home("CARGO_HOME", ".cargo"), &tool_home("RUSTUP_HOME", ".rustup"));
-    flags.extend(words(extra));
+/// The flags of a release build: the build's own (`extra`, as on a command line), then the folder names (`remap`).
+pub(crate) fn with_remap(extra: &str, remap: Vec<String>) -> Vec<String> {
+    let mut flags = words(extra);
+    flags.extend(remap);
     flags
+}
+
+/// The flags of a release build on this machine: `extra` (as on a command line), then the neutral folder names.
+pub fn release(extra: &str) -> Vec<String> {
+    with_remap(
+        extra,
+        remap(&checkout(), &tool_home("CARGO_HOME", ".cargo"), &tool_home("RUSTUP_HOME", ".rustup")),
+    )
 }
 
 #[cfg(test)]
@@ -148,12 +155,12 @@ mod tests {
     }
 
     #[test]
-    fn the_flags_of_this_machine_cover_its_checkout_and_keep_the_extra_ones_last() {
+    fn the_flags_of_this_machine_keep_the_extra_ones_first_and_cover_its_checkout() {
         let flags = release("-C target-feature=+simd128");
         let here = checkout();
         assert!(here.is_absolute() && here.join("xtask/src/rustflags.rs").exists(), "{}", here.display());
-        assert_eq!(flags[0], format!("--remap-path-prefix={}=/rusty-wave", here.display()));
-        assert_eq!(flags[flags.len() - 2..], ["-C", "target-feature=+simd128"]);
+        assert_eq!(flags[..2], ["-C", "target-feature=+simd128"]);
+        assert_eq!(flags[2], format!("--remap-path-prefix={}=/rusty-wave", here.display()));
         assert!(flags.iter().all(|f| !f.starts_with("--remap-path-prefix==")), "{flags:?}");
     }
 }
