@@ -396,6 +396,22 @@ fn stamp_service_worker(out: &Path) -> Result<String, String> {
     Ok(version)
 }
 
+/// The compiler flags of the web build; `threads` is the shared-memory variant (`pkg-mt`).
+fn rustflags(threads: bool) -> String {
+    let mut flags = String::from("-C target-feature=+simd128");
+    if threads {
+        // Shared memory and atomics need the standard library rebuilt with them (nightly + rust-src), and the linker
+        // told to share and import the memory and export the TLS setup wasm-bindgen threads on top of.
+        flags.push_str(
+            " -C target-feature=+atomics,+bulk-memory,+mutable-globals \
+             -C link-arg=--shared-memory -C link-arg=--max-memory=2147483648 -C link-arg=--import-memory \
+             -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
+             -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base",
+        );
+    }
+    flags
+}
+
 /// One wasm variant: returns the size of the final module. The page needs a modern browser anyway, so every variant is
 /// built with wasm SIMD128. A separate target dir per variant keeps them from invalidating each other and the plain
 /// `cargo check` / `cargo test` caches.
@@ -407,7 +423,7 @@ fn build_variant(
     no_opt: bool,
 ) -> Result<u64, String> {
     let build_dir = root.join(target_dir);
-    let mut flags = String::from("-C target-feature=+simd128");
+    let flags = rustflags(threads);
     let mut args: Vec<&str> = vec![
         "build",
         "--release",
@@ -420,14 +436,7 @@ fn build_variant(
     let dir_s = build_dir.to_string_lossy().into_owned();
     args.push(&dir_s);
     if threads {
-        // Shared memory and atomics need the standard library rebuilt with them (nightly + rust-src), and the linker
-        // told to share and import the memory and export the TLS setup wasm-bindgen threads on top of.
-        flags.push_str(
-            " -C target-feature=+atomics,+bulk-memory,+mutable-globals \
-             -C link-arg=--shared-memory -C link-arg=--max-memory=2147483648 -C link-arg=--import-memory \
-             -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
-             -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base",
-        );
+        // The standard library is rebuilt with shared memory and atomics: nightly and rust-src.
         args.extend(["-Z", "build-std=std,panic_abort"]);
     }
     println!(
@@ -756,6 +765,41 @@ pub fn perf(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_threads_build_adds_its_flags_to_a_callers_encoded_ones() {
+        let remap = crate::rustflags::remap(Path::new("/src/rusty wave"), Path::new("/c"), Path::new("/r"));
+        let ours = crate::rustflags::with_remap(&rustflags(true), remap);
+        let value = crate::rustflags::merged(Some("--cfg\x1fcallers=\"a b\""), Some("--cfg not_read"), &ours);
+        assert_eq!(
+            value.split('\x1f').collect::<Vec<_>>(),
+            [
+                "--cfg",
+                "callers=\"a b\"",
+                "-C",
+                "target-feature=+simd128",
+                "-C",
+                "target-feature=+atomics,+bulk-memory,+mutable-globals",
+                "-C",
+                "link-arg=--shared-memory",
+                "-C",
+                "link-arg=--max-memory=2147483648",
+                "-C",
+                "link-arg=--import-memory",
+                "-C",
+                "link-arg=--export=__wasm_init_tls",
+                "-C",
+                "link-arg=--export=__tls_size",
+                "-C",
+                "link-arg=--export=__tls_align",
+                "-C",
+                "link-arg=--export=__tls_base",
+                "--remap-path-prefix=/src/rusty wave=/rusty-wave",
+                "--remap-path-prefix=/c=/cargo",
+                "--remap-path-prefix=/r=/rustup",
+            ]
+        );
+    }
 
     fn sha(s: &[u8]) -> String {
         let mut h = Sha256::new();

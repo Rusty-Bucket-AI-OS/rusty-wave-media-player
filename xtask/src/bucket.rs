@@ -535,3 +535,42 @@ pub fn run_e2e(args: &[String]) -> Result<(), String> {
         n => Err(format!("{n} Simulator scenario(s) failed")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_threads_variant_adds_its_flags_to_a_callers_encoded_ones() {
+        // Rusty Bucket builds us with its own flags in CARGO_ENCODED_RUSTFLAGS: they stay, first; ours follow, one flag each.
+        let remap = crate::rustflags::remap(Path::new("/src/rusty wave"), Path::new("/c"), Path::new("/r"));
+        let ours = crate::rustflags::with_remap(&Variant::Threads.rustflags(), remap);
+        let value =
+            crate::rustflags::merged(Some("--remap-path-prefix=/home/rb=/rb"), Some("--cfg not_read"), &ours);
+        assert_eq!(
+            value.split('\x1f').collect::<Vec<_>>(),
+            [
+                "--remap-path-prefix=/home/rb=/rb",
+                "-C",
+                "target-feature=+simd128,+atomics,+bulk-memory,+mutable-globals",
+                "-C",
+                "link-arg=--shared-memory",
+                "-C",
+                "link-arg=--max-memory=2147483648",
+                "-C",
+                "link-arg=--import-memory",
+                "--remap-path-prefix=/src/rusty wave=/rusty-wave",
+                "--remap-path-prefix=/c=/cargo",
+                "--remap-path-prefix=/r=/rustup",
+            ]
+        );
+        // The other variants: the caller's flags, then ours if there are any.
+        let simd = crate::rustflags::with_remap(&Variant::Simd.rustflags(), Vec::new());
+        assert_eq!(
+            crate::rustflags::merged(Some("--cfg\x1fx"), None, &simd),
+            "--cfg\x1fx\x1f-C\x1ftarget-feature=+simd128"
+        );
+        let base = crate::rustflags::with_remap(&Variant::Baseline.rustflags(), Vec::new());
+        assert_eq!(crate::rustflags::merged(Some("--cfg\x1fx"), None, &base), "--cfg\x1fx");
+    }
+}
