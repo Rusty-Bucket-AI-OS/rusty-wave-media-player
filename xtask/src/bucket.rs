@@ -121,7 +121,7 @@ fn build(variant: Variant, features: &[&str], target_dir: &str) -> Result<PathBu
     if variant == Variant::Threads {
         cmd.args(["-Z", "build-std=std,panic_abort"]);
     }
-    cmd.env_remove("CARGO_ENCODED_RUSTFLAGS").env("RUSTFLAGS", variant.rustflags());
+    crate::rustflags::add(&mut cmd, &variant.rustflags());
     println!(
         "+ cargo build --release --target wasm32-unknown-unknown -p {MODULE_CRATE}{} [{}]",
         if features.is_empty() { "" } else { " (no decoders)" },
