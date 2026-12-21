@@ -125,6 +125,11 @@ token needs no `workflow` scope). If the gate lets a run through anyway, `gh run
 
 ## Linux
 
+**No build-machine paths.** Every release build `cargo xtask` starts (desktop, web, Rusty Bucket; natively or in a container) passes
+`--remap-path-prefix` for the checkout, the cargo home and the rustup home, so the files say `/rusty-wave`, `/cargo` and `/rustup` where
+they would name the builder's folders (`xtask/src/rustflags.rs`). Flags in `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` are kept and come
+first. The Flatpak is built by flatpak-builder in its own sandbox (`/run/build/rusty-wave`) and is not covered.
+
 **Portable binary.** `cargo xtask dist stage --container` builds in `packaging/linux/Containerfile.build` (Ubuntu 22.04, glibc 2.35, stable Rust) so
 the binary runs on that and anything newer (it needs glibc 2.34 symbols at most). Where Docker Hub is not reachable, `RVP_BASE_IMAGE=public.ecr.aws/ubuntu/ubuntu:22.04`.
 CI builds on the `ubuntu-22.04` runner. Packages use the `dist` profile (release, but unwinding: a panic on the media-controls or dialog thread must not

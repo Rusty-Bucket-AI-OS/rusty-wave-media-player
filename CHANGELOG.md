@@ -15,6 +15,8 @@ described by their git tags.
 
 ### Fixed
 
+- The packages and the web app no longer contain the paths of the machine they were built on (the home folder's name, the
+  cargo and rustup folders, the checkout): release builds name them `/cargo`, `/rustup` and `/rusty-wave`.
 - Building from source: `cargo xtask` keeps the compiler flags you pass in `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` and adds
   its own after them. It used to replace them, so a `--remap-path-prefix` never reached the compiler.
 
