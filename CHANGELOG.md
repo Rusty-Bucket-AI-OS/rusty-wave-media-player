@@ -13,6 +13,11 @@ described by their git tags.
   system's own choice. If that device is unplugged, the sound goes on on the system default and returns when it is
   plugged in again. The system's volume mixer lists that sound as "cpal-pulseaudio".
 
+### Fixed
+
+- Building from source: `cargo xtask` keeps the compiler flags you pass in `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` and adds
+  its own after them. It used to replace them, so a `--remap-path-prefix` never reached the compiler.
+
 ## [1.0.0-rc9.5] - 2026-12-16
 
 The macOS beta is built only when GitHub has a Mac free for it. If this release has no dmg, 1.0.0-rc9.1 stays the newest

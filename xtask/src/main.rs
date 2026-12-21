@@ -2,6 +2,7 @@
 mod bucket;
 mod bucket_e2e;
 mod dist;
+mod rustflags;
 mod theme;
 mod web;
 
@@ -145,20 +146,19 @@ fn wasm_smoke() -> Result<(), String> {
     cargo(&["build", "--release", "--target", "wasm32-unknown-unknown", "-p", "rvp-wasm-smoke"])?;
     let wasm = root.join("target/wasm32-unknown-unknown/release/rvp_wasm_smoke.wasm");
     println!("+ cargo build --release --target wasm32-unknown-unknown -p rvp-wasm-smoke (simd128)");
-    let st = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args([
-            "build",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "rvp-wasm-smoke",
-            "--target-dir",
-        ])
-        .arg(root.join("target/wasm-simd"))
-        .env("RUSTFLAGS", "-C target-feature=+simd128")
-        .status()
-        .map_err(|e| e.to_string())?;
+    let mut simd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    simd.args([
+        "build",
+        "--release",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "rvp-wasm-smoke",
+        "--target-dir",
+    ])
+    .arg(root.join("target/wasm-simd"));
+    rustflags::add(&mut simd, "-C target-feature=+simd128");
+    let st = simd.status().map_err(|e| e.to_string())?;
     if !st.success() {
         return Err("the SIMD128 smoke build failed".into());
     }

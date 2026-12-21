@@ -407,8 +407,7 @@ fn build_variant(
     no_opt: bool,
 ) -> Result<u64, String> {
     let build_dir = root.join(target_dir);
-    let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-    flags.push_str(" -C target-feature=+simd128");
+    let mut flags = String::from("-C target-feature=+simd128");
     let mut args: Vec<&str> = vec![
         "build",
         "--release",
@@ -435,11 +434,10 @@ fn build_variant(
         "+ cargo build --release --target wasm32-unknown-unknown -p rvp-host-web (simd128{})",
         if threads { ", threads" } else { "" }
     );
-    let st = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(&args)
-        .env("RUSTFLAGS", flags.split_whitespace().collect::<Vec<_>>().join(" "))
-        .status()
-        .map_err(|e| e.to_string())?;
+    let mut build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    build.args(&args);
+    crate::rustflags::add(&mut build, &flags);
+    let st = build.status().map_err(|e| e.to_string())?;
     if !st.success() {
         return Err(format!(
             "cargo build for the web player{} failed{}",
