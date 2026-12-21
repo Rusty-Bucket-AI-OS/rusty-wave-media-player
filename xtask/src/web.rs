@@ -436,7 +436,7 @@ fn build_variant(
     );
     let mut build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     build.args(&args);
-    crate::rustflags::add(&mut build, &flags);
+    crate::rustflags::set(&mut build, &crate::rustflags::release(&flags));
     let st = build.status().map_err(|e| e.to_string())?;
     if !st.success() {
         return Err(format!(

@@ -157,7 +157,7 @@ fn wasm_smoke() -> Result<(), String> {
         "--target-dir",
     ])
     .arg(root.join("target/wasm-simd"));
-    rustflags::add(&mut simd, "-C target-feature=+simd128");
+    rustflags::set(&mut simd, &rustflags::words("-C target-feature=+simd128"));
     let st = simd.status().map_err(|e| e.to_string())?;
     if !st.success() {
         return Err("the SIMD128 smoke build failed".into());

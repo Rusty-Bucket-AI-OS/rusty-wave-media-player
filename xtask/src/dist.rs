@@ -399,7 +399,16 @@ impl Ctx {
             c.arg(format!("+{tc}"));
         }
         c.current_dir(&self.root);
+        // Every build started with this is a release build.
+        crate::rustflags::set(&mut c, &crate::rustflags::release(""));
         c
+    }
+
+    /// `-e` value for a release build in a container, where the three folders are at these paths.
+    fn container_rustflags(checkout: &str, cargo_home: &str, rustup_home: &str) -> String {
+        let ours =
+            crate::rustflags::remap(Path::new(checkout), Path::new(cargo_home), Path::new(rustup_home));
+        format!("{}={}", crate::rustflags::VAR, crate::rustflags::encoded(&ours))
     }
 
     // ---- Linux binary and the installed tree -----------------------------------------------------------------------------------
@@ -437,6 +446,8 @@ impl Ctx {
                 &format!("{}:/cargo-cache", cache.display()),
                 "-e",
                 &format!("RVP_BUILD_COMMIT={}", self.build_commit()),
+                "-e",
+                &Self::container_rustflags("/work", "/cargo-cache", "/opt/rustup"),
                 "-e",
                 "CARGO_HOME=/cargo-cache",
                 "-e",
@@ -863,6 +874,12 @@ impl Ctx {
             &format!("RVP_BUILD_COMMIT={}", self.build_commit()),
             "-e",
             "RVP_TOOLCHAIN=1.99.0",
+            "-e",
+            &Self::container_rustflags(
+                "/work",
+                &home().join(".cargo").to_string_lossy(),
+                &home().join(".rustup").to_string_lossy(),
+            ),
             "-v",
             &format!("{0}/.cargo:{0}/.cargo", home().display()),
             "-v",
