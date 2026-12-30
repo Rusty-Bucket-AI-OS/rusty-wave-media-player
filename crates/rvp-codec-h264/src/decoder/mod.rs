@@ -666,10 +666,10 @@ impl Decoder {
         }
         self.prune();
         let dpb_size = sps.dpb_frames();
-        if !pic.is_ref() {
-            // A non-reference picture that would be output first goes out immediately when there is no room.
-            let waiting_lower = self.dpb.iter().any(|p| p.needed_for_output && p.poc < pic.poc);
-            if self.dpb.len() >= dpb_size && !waiting_lower {
+        while self.dpb.len() >= dpb_size {
+            // C.4.5.3: a non-reference picture that is next in output order goes out without taking a frame buffer. Asked again after
+            // every bump: a bumped picture that is still a reference frees nothing, and the next one up may be later than this one.
+            if !pic.is_ref() && !self.dpb.iter().any(|p| p.needed_for_output && p.poc < pic.poc) {
                 let ev = output_event(&pic, &sps);
                 self.emit(ev);
                 pic.needed_for_output = false;
@@ -677,8 +677,6 @@ impl Decoder {
                 self.note_parse_error(parse_err);
                 return Ok(());
             }
-        }
-        while self.dpb.len() >= dpb_size {
             if !self.bump() {
                 break;
             }

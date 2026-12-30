@@ -102,6 +102,8 @@ gen_h264() {
   enc c_main_temporal 352x288 40 "${main[@]}" -g 40 -bf 3 -refs 3 -x264-params direct=temporal
   enc c_main_pyramid 352x288 40 "${main[@]}" -g 40 -bf 5 -refs 4 -x264-params b-pyramid=normal
   enc c_main_slices 352x288 30 "${main[@]}" -g 30 -bf 3 -refs 3 -x264-params slices=4
+  # Open GOP: a recovery-point I picture with leading B pictures, with the frame buffer full (output order).
+  NOISE=0 enc c_main_open_gop 176x144 72 "${main[@]}" -x264-params open-gop=1:keyint=12:min-keyint=12:scenecut=0:bframes=5:ref=3:b-pyramid=normal
   enc c_main_cip 352x288 30 "${main[@]}" -g 30 -bf 2 -refs 3 -x264-params constrained-intra=1
   enc c_main_odd 326x246 30 "${main[@]}" -g 30 -bf 3 -refs 3
   enc c_main_q8 352x288 12 "${main[@]}" -g 12 -bf 2 -qp 8
