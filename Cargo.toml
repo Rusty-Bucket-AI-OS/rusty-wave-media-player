@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["third_party/rav1d", "third_party/rusty_vp9", "third_party/souvlaki", "fuzz"]
+exclude = ["third_party/rav1d", "third_party/rusty_vp9", "third_party/souvlaki", "third_party/cpal", "fuzz"]
 members = [
     "crates/theme",
     "crates/rvp-core",
@@ -122,3 +122,7 @@ opt-level = 2
 opt-level = 2
 [profile.test.package.rvp-par]
 opt-level = 2
+
+# Vendored with one small addition: see third_party/cpal/PATCHES.md.
+[patch.crates-io]
+cpal = { path = "third_party/cpal" }
