@@ -15,6 +15,8 @@ described by their git tags.
 
 ### Fixed
 
+- H.264 films made with open GOPs could skip a key picture now and then: one picture came out of the decoder after the key picture
+  that follows it, and the player then showed it in the key picture's place.
 - The packages and the web app no longer contain the paths of the machine they were built on (the home folder's name, the
   cargo and rustup folders, the checkout): release builds name them `/cargo`, `/rustup` and `/rusty-wave`.
 - Building from source: `cargo xtask` keeps the compiler flags you pass in `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` and adds

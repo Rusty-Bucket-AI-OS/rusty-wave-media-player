@@ -14,4 +14,5 @@ fixtures! {
     b_cavlc_auto => "b_cavlc_auto.mp4",
     b_cavlc_slices => "b_cavlc_slices.mp4",
     b_cavlc_odd => "b_cavlc_odd.mp4",
+    open_gop_output_order => "c_main_open_gop.mp4",
 }
