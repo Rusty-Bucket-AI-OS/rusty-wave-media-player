@@ -134,7 +134,8 @@ fn save(storage: &FileStorage, id: Option<&str>) {
 /// The server's outputs, connecting first when needed; `None` when it does not answer (the next look connects again).
 fn read_devices(server: &mut Option<cpal::Host>) -> Option<Vec<Seen<cpal::Device>>> {
     if server.is_none() {
-        *server = cpal::host_from_id(cpal::HostId::PulseAudio).ok();
+        // Under the app's name: the volume mixer shows it, and the server remembers the volume by it.
+        *server = cpal::platform::PulseAudioHost::with_client_name(crate::APP_NAME).ok().map(Into::into);
     }
     let host = server.as_ref()?;
     let Ok(devices) = host.output_devices() else {

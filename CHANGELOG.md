@@ -11,7 +11,7 @@ described by their git tags.
 
 - On Linux, Settings, "Audio output" chooses the device Rusty Wave plays on, Bluetooth outputs included, apart from the
   system's own choice. If that device is unplugged, the sound goes on on the system default and returns when it is
-  plugged in again. The system's volume mixer lists that sound as "cpal-pulseaudio".
+  plugged in again. The system's volume mixer lists that sound as "Rusty Wave" and remembers its volume.
 
 ### Fixed
 

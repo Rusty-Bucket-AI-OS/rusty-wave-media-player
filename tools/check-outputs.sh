@@ -30,6 +30,8 @@ for d in pipewire wireplumber pipewire-pulse; do
   pids+=($!)
 done
 until_true() { for _ in $(seq 100); do if "$@"; then return 0; fi; sleep 0.1; done; echo "FAILED: $*"; pactl list short sinks; pactl list short sink-inputs; tail -5 "$dir/app.log"; exit 1; }
+# The socket first: `pactl`, run before pipewire-pulse has made its folder, makes it itself, and pipewire-pulse then gives up.
+until_true test -S "$XDG_RUNTIME_DIR/pulse/native"
 until_true pactl info >/dev/null 2>&1
 plug() { pactl load-module module-null-sink sink_name="$1" sink_properties="device.description=$1"; }
 # The server answers before it can make sinks ("Not supported" until then).
@@ -43,8 +45,13 @@ printf 'pulseaudio:headset' >"$dir/data/desktop%2faudio-output.bin"
 xvfb-run -a "$app" --no-media-keys --data-dir "$dir/data" --exit-after 40 --report "$dir/report.json" "$media" >"$dir/app.log" 2>&1 &
 run=$!
 pids+=("$run")
+# The name the system's mixer shows for the app's sound.
+mixer_name() { pactl list sink-inputs | sed -n 's/^\s*application\.name = "\(.*\)"$/\1/p' | head -1; }
+named() { [[ "$(mixer_name)" == "Rusty Wave" ]]; }
 until_true on headset
 echo "ok: starts on the chosen device"
+echo "    mixer name on the chosen device: $(mixer_name)"
+until_true named
 pactl unload-module "$headset"
 until_true on speakers
 echo "ok: unplugged, goes on on the default"
@@ -52,6 +59,45 @@ sleep 3
 plug headset >/dev/null
 until_true on headset
 echo "ok: plugged in again, returns to the choice"
-pactl list sink-inputs | grep -iE 'application.name|latency|sample spec|client api' | sed 's/^\s*/    /'
+pactl list sink-inputs | grep -iE 'application.name|stream-restore|latency|sample spec|client api' | sed 's/^\s*/    /'
 wait "$run"
 cat "$dir/report.json"; echo
+
+# Starts the app again; the stored choice (or none) is whatever "$dir/data" holds.
+start() {
+  xvfb-run -a "$app" --no-media-keys --data-dir "$dir/data" --exit-after "$1" "$media" >"$dir/app-again.log" 2>&1 &
+  run=$!
+  pids+=("$run")
+}
+index() { pactl list short sink-inputs | awk 'NR==1{print $1}'; }
+playing() { [[ -n "$(index)" ]]; }
+volume() { pactl list sink-inputs | sed -n 's/^\s*Volume:.*\/ *\([0-9]*\)% *\/.*/\1/p' | head -1; }
+quiet() { ! playing; }
+# No choice: the system's default output (ALSA, not the server's own interface).
+until_true quiet
+printf '' >"$dir/data/desktop%2faudio-output.bin"
+start 8
+until_true playing
+sleep 1
+# ALSA's sound server plugin names this stream, not the app: shown, not required.
+echo "ok: with no choice the mixer says $(mixer_name)"
+wait "$run"
+# The server keeps a volume by that name: set it, start again, read it.
+for choice in 'pulseaudio:headset' ''; do
+  until_true quiet
+  printf '%s' "$choice" >"$dir/data/desktop%2faudio-output.bin"
+  start 8
+  until_true playing
+  [[ -z "$choice" ]] || until_true named
+  pactl set-sink-input-volume "$(index)" 40%
+  sleep 2 # the server writes what it remembers after a moment
+  wait "$run"
+  until_true quiet
+  start 6
+  until_true playing
+  sleep 1
+  echo "volume after a restart, choice '${choice:-none}': $(volume)% (set to 40%)"
+  pactl set-sink-input-volume "$(index)" 100%
+  sleep 2
+  wait "$run"
+done

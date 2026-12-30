@@ -378,6 +378,8 @@ are what the Rusty Bucket and desktop hosts' smoke output reports where they rep
 ## Changes
 
 - 2026-12-16: the Linux desktop offers `OutputDevices` (`cpal` with its `pulseaudio` feature). No trait changed.
+- 2026-12-30: the connection to the sound server is named Rusty Wave (a patch to the vendored `cpal`), so mixers show it and the server
+  keeps a chosen device's volume.
 - 2026-12-16: optional `OutputDevices` capability and `Host::outputs`; `output_id` and `output_name` in `settings/app`; the Rusty Bucket adapter uses the device calls of App API v0.19.
 - 2026-10-05: first version (M8).
 - 2026-10-05: `Library` capability, effects for folders and playlist files, storage keys (M10).
